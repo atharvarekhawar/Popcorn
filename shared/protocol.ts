@@ -2,75 +2,168 @@
 // is defined here. Each one carries `ns: "popcorn"` so we can ignore unrelated postMessage traffic.
 
 export const NS = "popcorn" as const;
-export const PROTOCOL_VERSION = 1;
+export const PROTOCOL_VERSION = 2;
 
 export type ServiceId = "youtube" | "netflix" | "prime" | "unknown";
+
+// ---- Player ------------------------------------------------------------------------------------
+export type PlayerEvent = "play" | "pause" | "seek" | "buffering" | "videochange" | "ad";
+
+export interface PlayerState {
+  attached: boolean; // a main <video> was found
+  videoId: string; // "" when not on a playable title
+  playing: boolean;
+  position: number; // seconds
+  duration: number; // seconds, 0 if unknown
+  buffering: boolean;
+  ad: boolean; // an ad is showing: don't broadcast or apply sync
+  volume: number; // 0..1, local only, never synced
+  at: number; // Date.now() when sampled
+}
+
+export type PlayerCommand =
+  | { cmd: "play" }
+  | { cmd: "pause" }
+  | { cmd: "seek"; seconds: number }
+  | { cmd: "set-volume"; volume: number }
+  | { cmd: "get-state" };
+
+/** "user" = caused by the viewer on the page; "command" = an echo of a command we applied. */
+export type EventCause = "user" | "command";
+
+export type PlayerErrorCode = "no-adapter" | "no-video" | "api-missing" | "command-failed";
 
 // ---- Relay (sidebar.html) -> web app ------------------------------------------------------------
 export type ExtToWeb =
   | { ns: typeof NS; type: "hello"; protocol: number; extVersion: string; service: ServiceId; pageUrl: string; mode: "panel" | "call-window" }
-  | { ns: typeof NS; type: "panel"; collapsed: boolean };
+  | { ns: typeof NS; type: "link"; content: boolean } // is the page's content script currently connected?
+  | { ns: typeof NS; type: "player-event"; event: PlayerEvent; cause: EventCause; state: PlayerState }
+  | { ns: typeof NS; type: "player-state"; state: PlayerState }
+  | { ns: typeof NS; type: "player-error"; code: PlayerErrorCode; text: string };
 
 // ---- Web app -> relay ---------------------------------------------------------------------------
 export type WebToExt =
   | { ns: typeof NS; type: "web-ready"; protocol: number }
   | { ns: typeof NS; type: "open-call-window"; dailyUrl: string }
   | { ns: typeof NS; type: "set-collapsed"; collapsed: boolean }
+  | { ns: typeof NS; type: "player-command"; command: PlayerCommand }
   | { ns: typeof NS; type: "log"; level: "info" | "warn" | "error"; text: string };
 
-// ---- Content script <-> relay (via chrome.runtime ports through the background) ------------------
+// ---- Content script <-> relay (ports, routed by the background) ---------------------------------
 export type ContentToRelay =
-  | { ns: typeof NS; type: "page-info"; service: ServiceId; pageUrl: string };
+  | { ns: typeof NS; type: "page-info"; service: ServiceId; pageUrl: string }
+  | { ns: typeof NS; type: "player-event"; event: PlayerEvent; cause: EventCause; state: PlayerState }
+  | { ns: typeof NS; type: "player-state"; state: PlayerState }
+  | { ns: typeof NS; type: "player-error"; code: PlayerErrorCode; text: string };
 
 export type RelayToContent =
-  | { ns: typeof NS; type: "set-collapsed"; collapsed: boolean };
+  | { ns: typeof NS; type: "set-collapsed"; collapsed: boolean }
+  | { ns: typeof NS; type: "player-command"; command: PlayerCommand };
+
+// ---- Background -> either port end ---------------------------------------------------------------
+export type PortControl =
+  | { ns: typeof NS; type: "peer-ready" } // the other end is connected (resend your state)
+  | { ns: typeof NS; type: "peer-waiting" } // you're connected, the other end isn't yet
+  | { ns: typeof NS; type: "peer-gone" }; // the other end disconnected
 
 // ---- Validation ---------------------------------------------------------------------------------
-type AnyMsg = { ns: unknown; type: unknown };
-
 function isObj(v: unknown): v is Record<string, unknown> {
   return typeof v === "object" && v !== null && !Array.isArray(v);
 }
-
-function base(v: unknown): v is AnyMsg {
+function base(v: unknown): v is Record<string, unknown> & { type: string } {
   return isObj(v) && v.ns === NS && typeof v.type === "string";
 }
 
 const SERVICES: readonly ServiceId[] = ["youtube", "netflix", "prime", "unknown"];
+const EVENTS: readonly PlayerEvent[] = ["play", "pause", "seek", "buffering", "videochange", "ad"];
+const ERRORS: readonly PlayerErrorCode[] = ["no-adapter", "no-video", "api-missing", "command-failed"];
+const MAX_SECONDS = 60 * 60 * 24; // 24 h
+
 const isStr = (v: unknown, max = 2048): v is string => typeof v === "string" && v.length <= max;
 const isBool = (v: unknown): v is boolean => typeof v === "boolean";
+const isNum = (v: unknown, min: number, max: number): v is number =>
+  typeof v === "number" && Number.isFinite(v) && v >= min && v <= max;
+const isVideoId = (v: unknown): v is string => typeof v === "string" && /^[A-Za-z0-9._:-]{0,128}$/.test(v);
 
-export function isExtToWeb(v: unknown): v is ExtToWeb {
-  if (!base(v)) return false;
-  const m = v as Record<string, unknown>;
-  switch (m.type) {
-    case "hello":
-      return (
-        typeof m.protocol === "number" &&
-        isStr(m.extVersion, 32) &&
-        SERVICES.includes(m.service as ServiceId) &&
-        isStr(m.pageUrl) &&
-        (m.mode === "panel" || m.mode === "call-window")
-      );
-    case "panel":
-      return isBool(m.collapsed);
+export function isPlayerState(v: unknown): v is PlayerState {
+  return (
+    isObj(v) &&
+    isBool(v.attached) &&
+    isVideoId(v.videoId) &&
+    isBool(v.playing) &&
+    isNum(v.position, 0, MAX_SECONDS) &&
+    isNum(v.duration, 0, MAX_SECONDS) &&
+    isBool(v.buffering) &&
+    isBool(v.ad) &&
+    isNum(v.volume, 0, 1) &&
+    isNum(v.at, 0, Number.MAX_SAFE_INTEGER)
+  );
+}
+
+export function isPlayerCommand(v: unknown): v is PlayerCommand {
+  if (!isObj(v)) return false;
+  switch (v.cmd) {
+    case "play":
+    case "pause":
+    case "get-state":
+      return true;
+    case "seek":
+      return isNum(v.seconds, 0, MAX_SECONDS);
+    case "set-volume":
+      return isNum(v.volume, 0, 1);
     default:
       return false;
   }
 }
 
+const isEvent = (v: unknown): v is PlayerEvent => EVENTS.includes(v as PlayerEvent);
+const isCause = (v: unknown): v is EventCause => v === "user" || v === "command";
+
+// Shared by ContentToRelay and ExtToWeb, which carry the same player messages.
+function isPlayerMsg(m: Record<string, unknown> & { type: string }): boolean {
+  switch (m.type) {
+    case "player-event":
+      return isEvent(m.event) && isCause(m.cause) && isPlayerState(m.state);
+    case "player-state":
+      return isPlayerState(m.state);
+    case "player-error":
+      return ERRORS.includes(m.code as PlayerErrorCode) && isStr(m.text, 500);
+    default:
+      return false;
+  }
+}
+
+export function isExtToWeb(v: unknown): v is ExtToWeb {
+  if (!base(v)) return false;
+  switch (v.type) {
+    case "hello":
+      return (
+        typeof v.protocol === "number" &&
+        isStr(v.extVersion, 32) &&
+        SERVICES.includes(v.service as ServiceId) &&
+        isStr(v.pageUrl) &&
+        (v.mode === "panel" || v.mode === "call-window")
+      );
+    case "link":
+      return isBool(v.content);
+    default:
+      return isPlayerMsg(v);
+  }
+}
+
 export function isWebToExt(v: unknown): v is WebToExt {
   if (!base(v)) return false;
-  const m = v as Record<string, unknown>;
-  switch (m.type) {
+  switch (v.type) {
     case "web-ready":
-      return typeof m.protocol === "number";
+      return typeof v.protocol === "number";
     case "open-call-window":
-      return isStr(m.dailyUrl, 512) && /^https:\/\/[a-z0-9-]+\.daily\.co\/[A-Za-z0-9_-]+$/.test(m.dailyUrl);
+      return isStr(v.dailyUrl, 512) && /^https:\/\/[a-z0-9-]+\.daily\.co\/[A-Za-z0-9_-]+$/.test(v.dailyUrl);
     case "set-collapsed":
-      return isBool(m.collapsed);
+      return isBool(v.collapsed);
+    case "player-command":
+      return isPlayerCommand(v.command);
     case "log":
-      return (m.level === "info" || m.level === "warn" || m.level === "error") && isStr(m.text, 2000);
+      return (v.level === "info" || v.level === "warn" || v.level === "error") && isStr(v.text, 2000);
     default:
       return false;
   }
@@ -78,14 +171,19 @@ export function isWebToExt(v: unknown): v is WebToExt {
 
 export function isContentToRelay(v: unknown): v is ContentToRelay {
   if (!base(v)) return false;
-  const m = v as Record<string, unknown>;
-  return m.type === "page-info" && SERVICES.includes(m.service as ServiceId) && isStr(m.pageUrl);
+  if (v.type === "page-info") return SERVICES.includes(v.service as ServiceId) && isStr(v.pageUrl);
+  return isPlayerMsg(v);
 }
 
 export function isRelayToContent(v: unknown): v is RelayToContent {
   if (!base(v)) return false;
-  const m = v as Record<string, unknown>;
-  return m.type === "set-collapsed" && isBool(m.collapsed);
+  if (v.type === "set-collapsed") return isBool(v.collapsed);
+  if (v.type === "player-command") return isPlayerCommand(v.command);
+  return false;
+}
+
+export function isPortControl(v: unknown): v is PortControl {
+  return base(v) && (v.type === "peer-ready" || v.type === "peer-waiting" || v.type === "peer-gone");
 }
 
 export function detectService(url: string): ServiceId {

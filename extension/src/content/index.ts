@@ -1,6 +1,13 @@
 // Content script (isolated world, document_start).
-import { NS, detectService, isRelayToContent, type ContentToRelay } from "../../../shared/protocol";
+// Owns the sidebar, the player adapter, and the port to the sidebar relay (through the background).
+import {
+  NS, detectService, isPortControl, isRelayToContent,
+  type ContentToRelay, type PlayerCommand, type PlayerEvent, type ServiceId,
+} from "../../../shared/protocol";
 import { Sidebar } from "./sidebar";
+import { EchoGuard } from "./echo-guard";
+import { YouTubeAdapter } from "./adapters/youtube";
+import type { PlayerAdapter } from "./adapters/types";
 
 const INVITE_PARAM = "popcorn";
 const INVITE_KEY = "popcorn:invite";
@@ -16,7 +23,11 @@ try {
 const channel = randomId(24);
 let sidebar: Sidebar | null = null;
 let port: chrome.runtime.Port | null = null;
+let adapter: PlayerAdapter | null = null;
+let unsubAdapter: (() => void) | null = null;
+let tickTimer: number | undefined;
 let lastUrl = location.href;
+const echo = new EchoGuard();
 
 function randomId(len: number) {
   const abc = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789";
@@ -28,31 +39,134 @@ function log(...a: unknown[]) {
   console.log("%c[popcorn]", "color:#7C5CFF;font-weight:bold", ...a);
 }
 
+function post(msg: ContentToRelay) {
+  try {
+    port?.postMessage(msg);
+  } catch {
+    /* port died; onDisconnect will reconnect */
+  }
+}
+
 function pageInfo(): ContentToRelay {
   return { ns: NS, type: "page-info", service: detectService(location.href), pageUrl: location.href };
 }
 
+function sendState() {
+  if (adapter) post({ ns: NS, type: "player-state", state: adapter.getState() });
+}
+
+// ---- Player --------------------------------------------------------------------------------------
+const UNSUPPORTED: Partial<Record<ServiceId, string>> = {
+  netflix: "Netflix support arrives in Milestone 5.",
+  prime: "Prime Video support arrives in Milestone 6.",
+};
+
+function startAdapter() {
+  if (adapter) return;
+  const service = detectService(location.href);
+  if (service !== "youtube") {
+    post({ ns: NS, type: "player-error", code: "no-adapter", text: UNSUPPORTED[service] ?? "Unsupported page." });
+    return;
+  }
+  adapter = new YouTubeAdapter();
+  unsubAdapter = adapter.onChange(onPlayerEvent);
+  // While the panel is open, stream state every second so the UI clock stays live.
+  tickTimer = window.setInterval(() => {
+    const s = adapter?.getState();
+    if (s?.playing) sendState();
+  }, 1000);
+  log("adapter started:", adapter.name);
+}
+
+function stopAdapter() {
+  clearInterval(tickTimer);
+  unsubAdapter?.();
+  adapter?.destroy();
+  adapter = null;
+  unsubAdapter = null;
+}
+
+function onPlayerEvent(event: PlayerEvent) {
+  if (!adapter) return;
+  const cause = echo.consume(event) ? "command" : "user";
+  const state = adapter.getState();
+  log("event", event, cause, { playing: state.playing, position: state.position.toFixed(2), videoId: state.videoId, buffering: state.buffering, ad: state.ad });
+  post({ ns: NS, type: "player-event", event, cause, state });
+}
+
+async function runCommand(c: PlayerCommand) {
+  if (!adapter) {
+    post({ ns: NS, type: "player-error", code: "no-adapter", text: "No player on this page yet." });
+    return;
+  }
+  const s = adapter.getState();
+  if (!s.attached && c.cmd !== "get-state") {
+    post({ ns: NS, type: "player-error", code: "no-video", text: "Open a video first." });
+    return;
+  }
+  log("command", c);
+  try {
+    switch (c.cmd) {
+      case "play":
+        if (!s.playing) echo.expect("play");
+        await adapter.play();
+        break;
+      case "pause":
+        if (s.playing) echo.expect("pause");
+        adapter.pause();
+        break;
+      case "seek":
+        if (Math.abs(s.position - c.seconds) > 0.05) echo.expect("seek");
+        adapter.seek(c.seconds);
+        break;
+      case "set-volume":
+        adapter.setVolume(c.volume);
+        break;
+      case "get-state":
+        break;
+    }
+  } catch (e) {
+    const blocked = e instanceof DOMException && e.name === "NotAllowedError";
+    post({
+      ns: NS, type: "player-error", code: "command-failed",
+      text: blocked ? "autoplay-blocked: click the video once, then try again." : `${c.cmd} failed: ${String(e)}`,
+    });
+  }
+  sendState();
+}
+
+// ---- Port to the relay ----------------------------------------------------------------------------
 function connect() {
   if (port) return;
   try {
     port = chrome.runtime.connect({ name: `content:${channel}` });
   } catch (e) {
-    log("extension context gone (reloaded?)", e);
+    log("extension context gone (reloaded?). Refresh the page.", e);
     return;
   }
   port.onMessage.addListener((msg: unknown) => {
-    const m = msg as { ns?: string; type?: string };
-    if (m?.ns !== NS) return;
-    if (m.type === "peer-ready") port?.postMessage(pageInfo());
-    else if (isRelayToContent(msg) && msg.type === "set-collapsed") sidebar?.setCollapsed(msg.collapsed);
+    if (isPortControl(msg)) {
+      if (msg.type === "peer-ready") {
+        // Relay (re)connected: give it everything it needs to rebuild its view.
+        post(pageInfo());
+        startAdapter();
+        sendState();
+      }
+      return;
+    }
+    if (!isRelayToContent(msg)) return;
+    if (msg.type === "set-collapsed") sidebar?.setCollapsed(msg.collapsed);
+    else if (msg.type === "player-command") void runCommand(msg.command);
   });
   port.onDisconnect.addListener(() => {
     port = null;
-    // Service worker was stopped or restarted: reconnect shortly (only while the panel is open).
+    void chrome.runtime.lastError;
+    // Background worker stopped or restarted: reconnect while the panel is open.
     if (sidebar?.mounted) setTimeout(connect, 500);
   });
 }
 
+// ---- Sidebar ---------------------------------------------------------------------------------------
 function openSidebar() {
   const service = detectService(location.href);
   if (service === "unknown") return { ok: false, reason: "unsupported" as const };
@@ -67,6 +181,7 @@ function openSidebar() {
 }
 
 function closeSidebar() {
+  stopAdapter();
   sidebar?.unmount();
   port?.disconnect();
   port = null;
@@ -94,7 +209,7 @@ function checkUrl() {
   if (location.href === lastUrl) return;
   lastUrl = location.href;
   log("url changed", lastUrl);
-  if (sidebar?.mounted) port?.postMessage(pageInfo());
+  if (sidebar?.mounted) post(pageInfo());
 }
 setInterval(checkUrl, 500);
 window.addEventListener("popstate", checkUrl);

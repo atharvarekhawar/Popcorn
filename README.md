@@ -30,3 +30,10 @@ npm run build:ext      # or: npm run watch:ext
 
 Then go to `chrome://extensions`, turn on Developer mode, click **Load unpacked** and pick `extension/dist`.
 The extension ID should match `VITE_EXTENSION_ID`. After rebuilding, click reload on the extension card and refresh the video tab.
+
+## Tests
+
+```sh
+npm test               # unit tests (vitest)
+npm run typecheck
+```
