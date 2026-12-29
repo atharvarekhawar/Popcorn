@@ -1,0 +1,79 @@
+{
+  "manifest_version": 3,
+  "name": "Popcorn",
+  "short_name": "Popcorn",
+  "description": "Private watch parties with friends: synced playback, chat and video call.",
+  "version": "0.0.1",
+  "minimum_chrome_version": "116",
+  "icons": {
+    "16": "icons/icon16.png",
+    "32": "icons/icon32.png",
+    "48": "icons/icon48.png",
+    "128": "icons/icon128.png"
+  },
+  "action": {
+    "default_title": "Popcorn",
+    "default_popup": "popup.html",
+    "default_icon": {
+      "16": "icons/icon16.png",
+      "32": "icons/icon32.png",
+      "48": "icons/icon48.png",
+      "128": "icons/icon128.png"
+    }
+  },
+  "background": {
+    "service_worker": "background.js"
+  },
+  "permissions": [
+    "storage"
+  ],
+  "host_permissions": [
+    "*://*.youtube.com/*",
+    "*://*.netflix.com/*",
+    "*://*.primevideo.com/*",
+    "*://*.amazon.com/*",
+    "*://*.amazon.in/*"
+  ],
+  "content_scripts": [
+    {
+      "matches": [
+        "*://*.youtube.com/*",
+        "*://*.netflix.com/*",
+        "*://*.primevideo.com/*",
+        "*://*.amazon.com/*",
+        "*://*.amazon.in/*"
+      ],
+      "js": [
+        "content.js"
+      ],
+      "run_at": "document_start",
+      "all_frames": false
+    },
+    {
+      "matches": [
+        "*://*.netflix.com/*"
+      ],
+      "js": [
+        "netflix-main.js"
+      ],
+      "run_at": "document_start",
+      "world": "MAIN",
+      "all_frames": false
+    }
+  ],
+  "web_accessible_resources": [
+    {
+      "resources": [
+        "sidebar.html"
+      ],
+      "matches": [
+        "*://*.youtube.com/*",
+        "*://*.netflix.com/*",
+        "*://*.primevideo.com/*",
+        "*://*.amazon.com/*",
+        "*://*.amazon.in/*"
+      ]
+    }
+  ],
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAukkr2MYtP/uHWLhQEdffJaVSn1OrqM0C1rMvbs7izCtmm9VLIQsMzwu4LpozWEvLLgJmd8Q/qYtJF2ZL7YXKLU4wuQ2RyQNRrNRLDZmtwAQOif2iDDT9mPGD+ffOhU1ZNzz1ZZ+s+GYSJJnH9YB0cFinx143jcIC+B1mYafF/KE8swB9DVrXm7qiFNdkje4PUIvMoI4/tizXcrBBHPk6jUly6VHJK9x1M2KMOpWGfENtUdQgqCFwlbwAXVIFKT4mkEK7Ta84vKC0/l4B3HhWx8gJ2pVwd23ptTlxEwTX4PCgZePYuiVbSnO9qpp5XN6W8EJU72pYOQArK0O9VBKf9QIDAQAB"
+}

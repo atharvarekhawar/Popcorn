@@ -1,0 +1,10 @@
+:root { color-scheme: dark; }
+body { margin: 0; width: 260px; padding: 16px; background: #17161C; color: #F2F0F7; font: 14px system-ui, -apple-system, "Segoe UI", sans-serif; }
+header { display: flex; align-items: center; gap: 8px; margin-bottom: 12px; }
+.logo { font-size: 22px; }
+h1 { font-size: 18px; margin: 0; }
+p { color: #9C98AB; margin: 0 0 12px; line-height: 1.4; }
+button { width: 100%; padding: 10px 12px; border: 0; border-radius: 8px; background: #7C5CFF; color: #fff; font: inherit; font-weight: 600; cursor: pointer; }
+button:hover { filter: brightness(1.1); }
+button:focus-visible { outline: 2px solid #F2F0F7; outline-offset: 2px; }
+button.secondary { background: #23212B; }

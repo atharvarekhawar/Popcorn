@@ -1,0 +1,24 @@
+{
+  "name": "popcorn",
+  "private": true,
+  "workspaces": [
+    "shared",
+    "extension",
+    "web"
+  ],
+  "scripts": {
+    "dev:web": "npm run dev -w web",
+    "build:web": "npm run build -w web",
+    "build:ext": "npm run build -w extension",
+    "watch:ext": "npm run watch -w extension",
+    "build": "npm run build:web && npm run build:ext",
+    "typecheck": "npm run typecheck -w extension && npm run typecheck -w web",
+    "icons": "node extension/scripts/make-icons.mjs",
+    "ext:key": "node extension/scripts/make-key.mjs"
+  },
+  "devDependencies": {
+    "@types/chrome": "^0.3.10",
+    "typescript": "^7.1.2",
+    "vite": "^8.4.6"
+  }
+}

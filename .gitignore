@@ -1,0 +1,11 @@
+node_modules/
+dist/
+.env.local
+.env.*.local
+keys/*.pem
+*.pem
+.firebase/
+firebase-debug.log
+database-debug.log
+.DS_Store
+*.zip
