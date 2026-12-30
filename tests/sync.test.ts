@@ -117,6 +117,40 @@ describe("SyncEngine", () => {
     expect(buffering).toEqual([true, false]);
   });
 
+  it("clears own buffering from any state update, even if the buffering-end event is missed", () => {
+    engine.onPlayerState(player({ playing: true }));
+    engine.onPlayerEvent("buffering", "user", player({ playing: true, buffering: true }));
+    vi.advanceTimersByTime(2100);
+    expect(buffering).toEqual([true]);
+    // e.g. the video changed and started playing without a "buffering" event
+    engine.onPlayerEvent("videochange", "user", player({ playing: true, buffering: false, videoId: "vid2" }));
+    expect(buffering).toEqual([true, false]);
+    engine.onPlayerState(player({ playing: true, buffering: false }));
+    expect(buffering).toEqual([true, false]); // no duplicate
+  });
+
+  it("host moves the party to a new video, but only once any ad is over", () => {
+    engine.setIsHost(true);
+    engine.onRoomState(room({ playing: true, position: 100 }));
+    engine.onPlayerState(player({ playing: true, position: 100 }));
+    writes = [];
+    engine.onPlayerEvent("videochange", "user", player({ videoId: "vid2", ad: true, playing: true, position: 3 }));
+    expect(writes).toEqual([]); // pre-roll ad: wait
+    engine.onPlayerEvent("ad", "user", player({ videoId: "vid2", ad: false, playing: true, position: 0 }));
+    expect(writes).toEqual([{ playing: true, position: 0, videoId: "vid2" }]);
+    expect(engine.getStatus().kind).toBe("synced");
+  });
+
+  it("a guest on another video doesn't move the party", () => {
+    engine.onRoomState(room({ playing: true, position: 100 }));
+    engine.onPlayerState(player({ playing: true, position: 100 }));
+    writes = [];
+    engine.onPlayerEvent("videochange", "user", player({ videoId: "vid2", playing: true }));
+    engine.tick();
+    expect(writes).toEqual([]);
+    expect(engine.getStatus()).toEqual({ kind: "video-mismatch", roomVideoId: "vid1" });
+  });
+
   it("does nothing during ads or on a different video", () => {
     engine.onRoomState(room({ playing: true, position: 100 }));
     engine.onPlayerState(player({ ad: true }));

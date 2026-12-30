@@ -55,6 +55,7 @@ export class SyncEngine {
   private room: RoomState | null = null;
   private player: PlayerState | null = null;
   private canControl = true;
+  private isHost = false;
   private waitingFor: string[] = [];
   private autoplayBlocked = false;
   private notAllowedUntil = 0;
@@ -68,6 +69,12 @@ export class SyncEngine {
   // ---- inputs -----------------------------------------------------------------------------------
   setCanControl(v: boolean) {
     this.canControl = v;
+  }
+
+  /** The host's video is the party's video: when the host moves to another one, the party follows. */
+  setIsHost(v: boolean) {
+    this.isHost = v;
+    this.maybeAdopt();
   }
 
   /** Names of other members buffering for 2 s+. Non-empty pauses everyone. */
@@ -84,20 +91,17 @@ export class SyncEngine {
     // Our own writes are already reflected locally; applying them could undo a newer local action.
     // (Except the first state we see, e.g. after a page refresh.)
     if (s && s.byUid === this.d.uid && !first) return this.updateStatus();
+    if (this.maybeAdopt()) return;
     this.apply();
   }
 
-  /** Host moved to a new video (next episode, clicked another video): make it the party's video. */
-  adoptVideo() {
-    const p = this.player;
-    if (!p?.attached || !p.videoId || p.ad || p.videoId === this.room?.videoId) return false;
-    this.broadcast();
-    return true;
-  }
+
 
   onPlayerState(p: PlayerState) {
     const wasReady = this.isReady();
     this.player = p;
+    this.syncBuffering(p);
+    if (this.maybeAdopt()) return;
     if (!wasReady && this.isReady()) this.apply(); // late join / player just appeared / ad ended
     else this.updateStatus();
   }
@@ -107,7 +111,9 @@ export class SyncEngine {
     this.player = p;
 
     if (event === "buffering") return this.onBuffering(p.buffering);
+    this.syncBuffering(p); // every state carries the buffering flag: never miss the end of buffering
     if (event === "ad" || event === "videochange") {
+      if (this.maybeAdopt()) return;
       if (!wasReady && this.isReady()) this.apply();
       else this.updateStatus();
       return;
@@ -144,6 +150,7 @@ export class SyncEngine {
 
   /** Called every DRIFT_CHECK_MS, and by "Click to sync". */
   tick() {
+    if (this.maybeAdopt()) return;
     this.apply();
   }
 
@@ -167,6 +174,18 @@ export class SyncEngine {
     return !!p && p.attached && !!p.videoId && !p.ad && (!this.room?.videoId || this.room.videoId === p.videoId);
   }
 
+  /**
+   * Host is on a real video (not an ad) that isn't the party's: make it the party's.
+   * Checked on every update, so a pre-roll ad or slow load just delays it.
+   */
+  private maybeAdopt(): boolean {
+    const p = this.player, r = this.room;
+    if (!this.isHost || !r || !p?.attached || !p.videoId || p.ad) return false;
+    if (!r.videoId || r.videoId === p.videoId) return false;
+    this.broadcast();
+    return true;
+  }
+
   private broadcast() {
     const p = this.player;
     if (!p) return;
@@ -185,6 +204,11 @@ export class SyncEngine {
     this.notAllowedUntil = this.d.now() + 3000;
     this.updateStatus();
     // The real room state arrives via onRoomState (Firebase reverts the optimistic write).
+  }
+
+  private syncBuffering(p: PlayerState) {
+    const known = this.bufferTimer !== null || this.reportedBuffering;
+    if (p.buffering !== known) this.onBuffering(p.buffering);
   }
 
   private onBuffering(b: boolean) {

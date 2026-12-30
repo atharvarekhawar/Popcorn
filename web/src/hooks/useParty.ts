@@ -16,6 +16,7 @@ export function useParty(roomCode: string, who: Who, accessCode: string, pageUrl
   const [members, setMembers] = useState<Record<string, Member>>({});
   const [status, setStatus] = useState<SyncStatus>({ kind: "idle" });
   const [ended, setEnded] = useState(false);
+  const [roomVideoId, setRoomVideoId] = useState("");
   const engineRef = useRef<SyncEngine | null>(null);
   const metaRef = useRef<RoomMeta | null>(null);
   const playerRef = useRef<PlayerState | null>(null);
@@ -45,19 +46,17 @@ export function useParty(roomCode: string, who: Who, accessCode: string, pageUrl
       } else if (m.type === "player-event") {
         playerRef.current = m.state;
         engine.onPlayerEvent(m.event, m.cause, m.state);
-        // The host moving to a new video moves the party.
-        const mt = metaRef.current;
-        if (m.event === "videochange" && mt && mt.hostUid === who.uid && m.state.videoId && m.state.videoId !== mt.videoId) {
-          // pageUrl arrives with page-info right after; give it a moment.
-          setTimeout(() => adoptRef.current(), 800);
-        }
       } else if (m.type === "player-error" && m.text.startsWith("autoplay-blocked")) {
         engine.onAutoplayBlocked();
       }
     });
     send({ type: "player-command", command: { cmd: "get-state" } });
 
-    const offState = onValue(ref(database, `rooms/${roomCode}/state`), (s) => engine.onRoomState(s.val() as RoomState | null));
+    const offState = onValue(ref(database, `rooms/${roomCode}/state`), (s) => {
+      const st = s.val() as RoomState | null;
+      setRoomVideoId(st?.videoId ?? "");
+      engine.onRoomState(st);
+    });
     const tick = window.setInterval(() => engine.tick(), DRIFT_CHECK_MS);
 
     return () => {
@@ -69,15 +68,13 @@ export function useParty(roomCode: string, who: Who, accessCode: string, pageUrl
     };
   }, [database, roomCode, who.uid]);
 
-  // Page URL for the host's video adoption (latest value, without re-running effects).
-  const pageUrlRef = useRef(pageUrl);
-  pageUrlRef.current = pageUrl;
-  const adoptRef = useRef(() => {});
-  adoptRef.current = () => {
-    const p = playerRef.current;
-    if (!p?.videoId || !engineRef.current?.adoptVideo()) return;
-    void setVideo(database, roomCode, p.videoId, pageUrlRef.current || metaRef.current?.pageUrl || "").catch(() => {});
-  };
+  // The engine moves the party's state to the host's new video; the host then updates meta (used by
+  // invite and "go to the party's video" links) once the page URL matches that video.
+  useEffect(() => {
+    if (!isHost || !meta || !roomVideoId || meta.videoId === roomVideoId) return;
+    if (!pageUrl.includes(roomVideoId)) return; // URL not updated yet: re-runs when it is
+    void setVideo(database, roomCode, roomVideoId, pageUrl).catch(() => {});
+  }, [database, roomCode, isHost, meta, roomVideoId, pageUrl]);
 
   // Meta and members.
   useEffect(() => {
@@ -108,6 +105,9 @@ export function useParty(roomCode: string, who: Who, accessCode: string, pageUrl
   useEffect(() => {
     engineRef.current?.setCanControl(canControl);
   }, [canControl]);
+  useEffect(() => {
+    engineRef.current?.setIsHost(isHost);
+  }, [isHost]);
   useEffect(() => {
     const names = Object.entries(members).filter(([uid, m]) => uid !== who.uid && m.buffering).map(([, m]) => m.name);
     engineRef.current?.setWaitingFor(names);

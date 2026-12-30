@@ -52,9 +52,9 @@ export class YouTubeAdapter implements PlayerAdapter {
     const id = youtubeVideoId(location.href);
     if (id !== this.videoId) {
       this.videoId = id;
-      this.buffering = false;
       this.emit("videochange");
     }
+    this.updateBuffering();
 
     const player = document.querySelector(PLAYER_SEL);
     const ad = !!player && (player.classList.contains("ad-showing") || player.classList.contains("ad-interrupting"));
@@ -64,23 +64,35 @@ export class YouTubeAdapter implements PlayerAdapter {
     }
   }
 
+  /**
+   * Buffering = trying to play but not enough data. Derived from the element itself (not tracked from
+   * individual events), so a missed "playing" event can never leave us stuck as buffering.
+   */
+  private updateBuffering() {
+    const v = this.video;
+    const b = !!v && !v.paused && !v.ended && v.readyState < HTMLMediaElement.HAVE_FUTURE_DATA;
+    if (b === this.buffering) return;
+    this.buffering = b;
+    this.emit("buffering");
+  }
+
   private bind(v: HTMLVideoElement | null) {
     this.detachVideo?.();
     this.detachVideo = null;
     this.video = v;
+    this.updateBuffering();
     if (!v) return;
-    const setBuffering = (b: boolean) => {
-      if (b === this.buffering) return;
-      this.buffering = b;
-      this.emit("buffering");
-    };
+    const upd = () => this.updateBuffering();
     const handlers: [string, () => void][] = [
-      ["play", () => this.emit("play")],
-      ["pause", () => this.emit("pause")],
-      ["seeked", () => { setBuffering(false); this.emit("seek"); }],
-      ["waiting", () => setBuffering(true)],
-      ["playing", () => setBuffering(false)],
-      ["canplay", () => setBuffering(false)],
+      ["play", () => { this.emit("play"); upd(); }],
+      ["pause", () => { upd(); this.emit("pause"); }],
+      ["seeked", () => { upd(); this.emit("seek"); }],
+      ["waiting", upd],
+      ["playing", upd],
+      ["canplay", upd],
+      ["canplaythrough", upd],
+      ["emptied", upd],
+      ["loadeddata", upd],
       ["loadedmetadata", () => this.check()],
     ];
     for (const [t, h] of handlers) v.addEventListener(t, h);
