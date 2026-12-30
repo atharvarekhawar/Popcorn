@@ -46,6 +46,8 @@ export interface SyncDeps {
   /** Writes a new room state; resolves false/rejects if refused. */
   writeState(s: { playing: boolean; position: number; videoId: string }): Promise<boolean>;
   setBuffering(b: boolean): void;
+  /** A local action was shared with the party (for "Asha paused at 12:04" lines). */
+  onBroadcast?(action: "play" | "pause" | "seek" | "video", position: number): void;
   onStatus(s: SyncStatus): void;
   setTimeout(fn: () => void, ms: number): unknown;
   clearTimeout(t: unknown): void;
@@ -132,7 +134,7 @@ export class SyncEngine {
       if (this.seekTimer) this.d.clearTimeout(this.seekTimer);
       this.seekTimer = this.d.setTimeout(() => {
         this.seekTimer = null;
-        this.broadcast();
+        this.broadcast("seek");
       }, SEEK_DEBOUNCE_MS);
       return;
     }
@@ -140,7 +142,7 @@ export class SyncEngine {
       this.d.clearTimeout(this.seekTimer);
       this.seekTimer = null;
     }
-    this.broadcast();
+    this.broadcast(event === "play" ? "play" : "pause");
   }
 
   onAutoplayBlocked() {
@@ -182,11 +184,11 @@ export class SyncEngine {
     const p = this.player, r = this.room;
     if (!this.isHost || !r || !p?.attached || !p.videoId || p.ad) return false;
     if (!r.videoId || r.videoId === p.videoId) return false;
-    this.broadcast();
+    this.broadcast("video");
     return true;
   }
 
-  private broadcast() {
+  private broadcast(action: "play" | "pause" | "seek" | "video") {
     const p = this.player;
     if (!p) return;
     const position = localPosition(p, this.d.now());
@@ -194,7 +196,7 @@ export class SyncEngine {
     // Reflect it locally at once so the drift check doesn't fight the pending write.
     this.room = { ...next, updatedAt: this.d.serverNow(), byUid: this.d.uid, seq: (this.room?.seq ?? 0) + 1 };
     this.d.writeState(next).then(
-      (ok) => { if (!ok) this.refused(); },
+      (ok) => { if (ok) this.d.onBroadcast?.(action, position); else this.refused(); },
       () => this.refused(),
     );
     this.updateStatus();

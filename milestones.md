@@ -6,8 +6,8 @@ Progress tracker for the build plan in [plan.md](plan.md) (section 11). Each mil
 | --- | ----------------------------------------------- | ----------------------------------------- |
 | 0   | Spike: nested iframe + Daily camera/mic         | ✅ Done (Netflix call not yet tested)     |
 | 1   | YouTube adapter and messaging                   | ✅ Done                                   |
-| 2   | Firebase auth, rooms, invite link, sync         | 🧪 Built, being tested with two profiles  |
-| 3   | Chat, presence, typing, reactions               | ⬜ Not started                            |
+| 2   | Firebase auth, rooms, invite link, sync         | ✅ Done                                   |
+| 3   | Chat, presence, typing, reactions               | 🧪 Built, ready to test                   |
 | 4   | Video call                                      | ⬜ Not started                            |
 | 5   | Netflix adapter                                 | ⬜ Not started                            |
 | 6   | Prime Video adapter                             | ⬜ Not started                            |
@@ -43,7 +43,7 @@ Progress tracker for the build plan in [plan.md](plan.md) (section 11). Each mil
 
 **Tested:** events and commands both ways, video changes, worker restart recovery.
 
-## 2. Firebase, rooms, invite link, sync 🧪
+## 2. Firebase, rooms, invite link, sync ✅
 
 **Goal:** two people in different Chrome profiles watch in sync.
 
@@ -60,16 +60,24 @@ Progress tracker for the build plan in [plan.md](plan.md) (section 11). Each mil
 - First join could be refused before the sign-in token reached the database → database now opens after sign-in, plus one retry.
 - Dev-tab buttons didn't sync (treated as echoes) → on-screen controls now count as the viewer's own actions.
 - Slots stayed busy for 2 min after a party ended → freed at once on Leave, otherwise after 20 s once the room is empty.
+- Buffering flag got stuck after a video change (guests paused, "waiting for host") → buffering now derived from the video element, and the engine re-checks it on every update.
+- Host saw "different video" after changing video (one-shot adoption missed by pre-roll ads) → the party now follows the host's video continuously once any ad ends.
 
-**To test:** two Chrome profiles: start, invite, join; play/pause/seek both ways; only-host mode; refresh; change video; host leaves; start a new party right after leaving.
+**Tested (two Chrome profiles):** start, invite, join; play/pause/seek both ways (page controls and dev buttons); only-host mode; refresh; host changes video; host leaves (handover); new party right after leaving.
 
-## 3. Chat, presence, typing, reactions
+## 3. Chat, presence, typing, reactions 🧪
 
-- Text chat (text only, no HTML), 500-char limit, grouped consecutive messages, 12px timestamps.
-- System lines ("Asha paused at 12:04", joined/left).
-- Typing indicator with `onDisconnect` cleanup.
-- Emoji reactions that float up briefly (respect reduced motion).
-- Auto-scroll unless scrolled up; unread badge when collapsed.
+**Built**
+- Room clean-up: the last person to leave deletes the room (meta, state, chat); reusing a slot sweeps its old empty room. Rule: a room can only be deleted whole, and only when nobody is in it.
+- Text chat in Firebase (`rooms/{room}/messages`): plain text only, 500-char limit, last 100 messages loaded, incremental updates.
+- Grouped messages (same person within 5 min), 14px text, 12px timestamps; system lines for joined/left and playback ("Asha paused at 12:04", "played from", "jumped to", "switched to a new video"), posted only after the change is accepted.
+- Smart auto-scroll with a "N new messages ↓" button; failed sends are put back in the box.
+- Typing indicator (writes only on start/stop, clears after 4 s or on disconnect); typing dots on member chips.
+- Reactions: quick row (😂 ❤️ 😮 😢 👏 🔥) plus a full WhatsApp-style picker (emoji-picker-react: search, categories, recents, skin tones; native emoji, no network, loaded on first open). Same picker in the message box. Reactions float up for everyone (fade only with reduced motion); max 16 chars, enforced by rules.
+- Unread badge on the collapsed 🍿 tab.
+- Compact party header: invite/leave, sync status, member chips, control-mode toggle.
+
+**To test:** send messages both ways; grouping and timestamps; scroll up while the other sends; typing indicator; quick and picker reactions; emoji in messages; collapse the panel and receive messages (badge); playback system lines; last person leaves → room gone from the database.
 
 ## 4. Video call
 
@@ -118,6 +126,7 @@ Progress tracker for the build plan in [plan.md](plan.md) (section 11). Each mil
 
 ## Open items
 
+- Sidebar overlaps part of the YouTube page: page resize rules need fixing (YouTube soon; Netflix/Prime in 5/6; fullscreen in 8).
 - Test the Daily call in the panel on Netflix (Milestone 0 leftover; required by Milestone 5).
 - Firebase CLI is pinned to v15 because v16 needs Java 25 (this machine has Java 21).
 - The 4-person limit is a soft check: the rules can't count members.

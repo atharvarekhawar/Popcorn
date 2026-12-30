@@ -10,11 +10,13 @@ const LS_PROFILE = "popcorn:profile"; // only used when the app is opened direct
 export function useExtension() {
   const [hello, setHello] = useState<Hello | null>(null);
   const [linked, setLinked] = useState(false);
+  const [collapsed, setCollapsed] = useState(false);
 
   useEffect(() => {
     const off = onExtMessage((m) => {
       if (m.type === "hello") setHello(m);
       else if (m.type === "link") setLinked(m.content);
+      else if (m.type === "panel") setCollapsed(m.collapsed);
       else if (m.type === "player-state" || m.type === "player-event") setLinked(true);
     });
     announceReady();
@@ -40,5 +42,5 @@ export function useExtension() {
     }
   };
 
-  return { hello, linked, profile, profileLoaded: !isFramed || !!hello, saveProfile };
+  return { hello, linked, collapsed, profile, profileLoaded: !isFramed || !!hello, saveProfile };
 }

@@ -17,6 +17,7 @@ let service: ServiceId = "unknown";
 let pageUrl = "";
 let invite: string | null = null;
 let profile: Profile | null = null;
+let collapsed = false;
 const profileLoaded = chrome.storage.local.get("profile").then((r) => {
   profile = isProfile(r.profile) ? r.profile : null;
 });
@@ -55,6 +56,7 @@ function sendAll() {
   toWeb({ ns: NS, type: "hello", protocol: PROTOCOL_VERSION, extVersion: chrome.runtime.getManifest().version, service, pageUrl, mode, invite, profile });
   if (mode !== "panel") return;
   toWeb({ ns: NS, type: "link", content: contentLinked });
+  toWeb({ ns: NS, type: "panel", collapsed });
   if (lastPlayer) toWeb({ ns: NS, type: "player-state", state: lastPlayer.state });
 }
 
@@ -92,6 +94,11 @@ function connect() {
       syncWeb();
       return;
     }
+    if (msg.type === "panel") {
+      collapsed = msg.collapsed;
+      toWeb({ ns: NS, type: "panel", collapsed });
+      return;
+    }
     if (msg.type === "player-state" || msg.type === "player-event") lastPlayer = msg;
     toWeb(msg); // player-event / player-state / player-error have identical shapes on both sides
   });
@@ -122,6 +129,9 @@ window.addEventListener("message", (e) => {
       break;
     case "player-command":
       toContent({ ns: NS, type: "player-command", command: msg.command, asUser: msg.asUser === true });
+      break;
+    case "set-badge":
+      toContent({ ns: NS, type: "set-badge", count: msg.count });
       break;
     case "save-profile":
       profile = msg.profile;

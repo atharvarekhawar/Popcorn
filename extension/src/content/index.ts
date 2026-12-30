@@ -155,6 +155,7 @@ function connect() {
       if (msg.type === "peer-ready") {
         // Relay (re)connected: give it everything it needs to rebuild its view.
         post(pageInfo());
+        if (sidebar) post({ ns: NS, type: "panel", collapsed: sidebar.collapsed });
         startAdapter();
         sendState();
       }
@@ -163,6 +164,7 @@ function connect() {
     if (!isRelayToContent(msg)) return;
     if (msg.type === "set-collapsed") sidebar?.setCollapsed(msg.collapsed);
     else if (msg.type === "player-command") void runCommand(msg.command, msg.asUser === true);
+    else if (msg.type === "set-badge") sidebar?.setBadge(msg.count);
     else if (msg.type === "room-joined") {
       // Remember the room for this tab so a refresh (or next episode) rejoins it.
       if (msg.roomCode) sessionStorage.setItem(INVITE_KEY, msg.roomCode);
@@ -181,7 +183,7 @@ function connect() {
 function openSidebar() {
   const service = detectService(location.href);
   if (service === "unknown") return { ok: false, reason: "unsupported" as const };
-  if (!sidebar) sidebar = new Sidebar(service, channel, () => {});
+  if (!sidebar) sidebar = new Sidebar(service, channel, (collapsed) => post({ ns: NS, type: "panel", collapsed }));
   const start = () => {
     sidebar!.mount();
     connect();

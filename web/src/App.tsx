@@ -66,7 +66,7 @@ export default function App() {
       />
     );
   } else if (roomCode && who) {
-    main = <PartyScreen key={roomCode} roomCode={roomCode} who={who} accessCode={profile.accessCode} pageUrl={ext.hello?.pageUrl ?? ""} onLeft={onLeft} />;
+    main = <PartyScreen key={roomCode} roomCode={roomCode} who={who} accessCode={profile.accessCode} pageUrl={ext.hello?.pageUrl ?? ""} collapsed={ext.collapsed} onLeft={onLeft} />;
   } else if (who) {
     main = (
       <Lobby
@@ -118,7 +118,7 @@ export default function App() {
       )}
 
       {/* Keep all tabs mounted so switching doesn't drop a call, the party, or the event log. */}
-      <div className={tab === "party" ? "flex min-h-0 flex-1 flex-col overflow-y-auto" : "hidden"}>{main}</div>
+      <div className={tab === "party" ? "flex min-h-0 flex-1 flex-col overflow-hidden" : "hidden"}>{main}</div>
       <div className={tab === "player" ? "flex min-h-0 flex-1 flex-col" : "hidden"}>
         <PlayerDebug />
       </div>
@@ -129,11 +129,11 @@ export default function App() {
   );
 }
 
-function PartyScreen(props: { roomCode: string; who: Who; accessCode: string; pageUrl: string; onLeft: () => void }) {
+function PartyScreen(props: { roomCode: string; who: Who; accessCode: string; pageUrl: string; collapsed: boolean; onLeft: () => void }) {
   const party = useParty(props.roomCode, props.who, props.accessCode, props.pageUrl, props.onLeft);
   if (party.ended) {
     return <Screen><Notice tone="error">This party has ended.</Notice></Screen>;
   }
   if (!party.meta) return <Spinner label="Loading party…" />;
-  return <PartyView party={party} roomCode={props.roomCode} myUid={props.who.uid} />;
+  return <PartyView party={party} roomCode={props.roomCode} who={props.who} collapsed={props.collapsed} />;
 }

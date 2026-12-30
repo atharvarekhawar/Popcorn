@@ -23,6 +23,7 @@
     "rooms": {
       "$room": {
         ".read": "auth != null && $room.length >= 16",
+        ".write": "auth != null && !newData.exists() && !data.child('members').exists()",
 
         "meta": {
           ".write": "auth != null && $room.length >= 16 && $room.length <= 64 && (!data.exists() || data.child('hostUid').val() === auth.uid || (root.child('rooms').child($room).child('members').child(auth.uid).exists() && !root.child('rooms').child($room).child('members').child(data.child('hostUid').val()).exists()))",
@@ -78,7 +79,7 @@
             "name": { ".validate": "newData.isString() && newData.val().length <= 32" },
             "avatar": { ".validate": "newData.isString() && newData.val().length <= 16" },
             "type": { ".validate": "newData.val() === 'text' || newData.val() === 'system' || newData.val() === 'reaction'" },
-            "text": { ".validate": "newData.isString() && newData.val().length >= 1 && newData.val().length <= 500" },
+            "text": { ".validate": "newData.isString() && newData.val().length >= 1 && newData.val().length <= 500 && (newData.parent().child('type').val() !== 'reaction' || newData.val().length <= 16)" },
             "at": { ".validate": "newData.isNumber()" },
             "$other": { ".validate": false }
           }

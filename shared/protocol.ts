@@ -50,6 +50,7 @@ export type PlayerErrorCode = "no-adapter" | "no-video" | "api-missing" | "comma
 export type ExtToWeb =
   | { ns: typeof NS; type: "hello"; protocol: number; extVersion: string; service: ServiceId; pageUrl: string; mode: "panel" | "call-window"; invite: string | null; profile: Profile | null }
   | { ns: typeof NS; type: "link"; content: boolean } // is the page's content script currently connected?
+  | { ns: typeof NS; type: "panel"; collapsed: boolean } // sidebar collapsed to the small tab?
   | { ns: typeof NS; type: "player-event"; event: PlayerEvent; cause: EventCause; state: PlayerState }
   | { ns: typeof NS; type: "player-state"; state: PlayerState }
   | { ns: typeof NS; type: "player-error"; code: PlayerErrorCode; text: string };
@@ -64,11 +65,13 @@ export type WebToExt =
   | { ns: typeof NS; type: "player-command"; command: PlayerCommand; asUser?: boolean }
   | { ns: typeof NS; type: "room-joined"; roomCode: string | null } // remembered by the tab so a refresh rejoins
   | { ns: typeof NS; type: "save-profile"; profile: Profile }
+  | { ns: typeof NS; type: "set-badge"; count: number } // unread count on the collapsed tab
   | { ns: typeof NS; type: "log"; level: "info" | "warn" | "error"; text: string };
 
 // ---- Content script <-> relay (ports, routed by the background) ---------------------------------
 export type ContentToRelay =
   | { ns: typeof NS; type: "page-info"; service: ServiceId; pageUrl: string; invite: string | null }
+  | { ns: typeof NS; type: "panel"; collapsed: boolean }
   | { ns: typeof NS; type: "player-event"; event: PlayerEvent; cause: EventCause; state: PlayerState }
   | { ns: typeof NS; type: "player-state"; state: PlayerState }
   | { ns: typeof NS; type: "player-error"; code: PlayerErrorCode; text: string };
@@ -76,7 +79,8 @@ export type ContentToRelay =
 export type RelayToContent =
   | { ns: typeof NS; type: "set-collapsed"; collapsed: boolean }
   | { ns: typeof NS; type: "player-command"; command: PlayerCommand; asUser?: boolean }
-  | { ns: typeof NS; type: "room-joined"; roomCode: string | null };
+  | { ns: typeof NS; type: "room-joined"; roomCode: string | null }
+  | { ns: typeof NS; type: "set-badge"; count: number };
 
 // ---- Background -> either port end ---------------------------------------------------------------
 export type PortControl =
@@ -176,6 +180,8 @@ export function isExtToWeb(v: unknown): v is ExtToWeb {
       );
     case "link":
       return isBool(v.content);
+    case "panel":
+      return isBool(v.collapsed);
     default:
       return isPlayerMsg(v);
   }
@@ -196,6 +202,8 @@ export function isWebToExt(v: unknown): v is WebToExt {
       return isInvite(v.roomCode);
     case "save-profile":
       return isProfile(v.profile);
+    case "set-badge":
+      return isNum(v.count, 0, 999) && Number.isInteger(v.count);
     case "log":
       return (v.level === "info" || v.level === "warn" || v.level === "error") && isStr(v.text, 2000);
     default:
@@ -206,6 +214,7 @@ export function isWebToExt(v: unknown): v is WebToExt {
 export function isContentToRelay(v: unknown): v is ContentToRelay {
   if (!base(v)) return false;
   if (v.type === "page-info") return SERVICES.includes(v.service as ServiceId) && isStr(v.pageUrl) && isInvite(v.invite);
+  if (v.type === "panel") return isBool(v.collapsed);
   return isPlayerMsg(v);
 }
 
@@ -214,6 +223,7 @@ export function isRelayToContent(v: unknown): v is RelayToContent {
   if (v.type === "set-collapsed") return isBool(v.collapsed);
   if (v.type === "player-command") return isPlayerCommand(v.command) && (v.asUser === undefined || isBool(v.asUser));
   if (v.type === "room-joined") return isInvite(v.roomCode);
+  if (v.type === "set-badge") return isNum(v.count, 0, 999) && Number.isInteger(v.count);
   return false;
 }
 

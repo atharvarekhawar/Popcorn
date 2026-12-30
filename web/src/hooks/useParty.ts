@@ -3,6 +3,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { onValue, ref } from "firebase/database";
 import type { PlayerState } from "../../../shared/protocol";
 import { onExtMessage, send } from "../lib/bridge";
+import { sendMessage } from "../lib/chat";
+import { formatTime } from "../lib/format";
 import { db, serverNow } from "../lib/firebase";
 import {
   addMember, heartbeatSlot, leaveParty, maybeTakeOverHost, setBuffering, setControlMode, setVideo, writeState, type Who,
@@ -33,6 +35,16 @@ export function useParty(roomCode: string, who: Who, accessCode: string, pageUrl
       sendCommand: (command) => send({ type: "player-command", command }),
       writeState: (s) => writeState(database, roomCode, who.uid, s),
       setBuffering: (b) => void setBuffering(database, roomCode, who.uid, b).catch(() => {}),
+      onBroadcast: (action, pos) => {
+        const t = formatTime(pos);
+        const text = {
+          play: `${who.name} played from ${t}`,
+          pause: `${who.name} paused at ${t}`,
+          seek: `${who.name} jumped to ${t}`,
+          video: `${who.name} switched to a new video`,
+        }[action];
+        void sendMessage(database, roomCode, who, "system", text).catch(() => {});
+      },
       onStatus: setStatus,
       setTimeout: (fn, ms) => window.setTimeout(fn, ms),
       clearTimeout: (t) => window.clearTimeout(t as number),
@@ -66,7 +78,7 @@ export function useParty(roomCode: string, who: Who, accessCode: string, pageUrl
       engine.destroy();
       engineRef.current = null;
     };
-  }, [database, roomCode, who.uid]);
+  }, [database, roomCode, who]);
 
   // The engine moves the party's state to the host's new video; the host then updates meta (used by
   // invite and "go to the party's video" links) once the page URL matches that video.
@@ -82,7 +94,10 @@ export function useParty(roomCode: string, who: Who, accessCode: string, pageUrl
       const m = s.val() as RoomMeta | null;
       metaRef.current = m;
       setMeta(m);
-      if (!m) setEnded(true);
+      if (!m) {
+        setEnded(true);
+        send({ type: "room-joined", roomCode: null }); // stop this tab rejoining a party that's gone
+      }
     });
     const offMembers = onValue(ref(database, `rooms/${roomCode}/members`), (s) => setMembers((s.val() ?? {}) as Record<string, Member>));
     return () => {

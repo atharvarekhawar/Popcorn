@@ -122,6 +122,37 @@ describe("slot release", () => {
   });
 });
 
+describe("room clean-up", () => {
+  it("the last person leaving deletes the room and its chat", async () => {
+    const host = await user("host"), g = await user("g");
+    const r = await party(host.db, host.who);
+    if (!r.ok) throw new Error();
+    await joinParty(g.db, r.roomCode, g.who);
+    await leaveParty(g.db, r.roomCode, g.who);
+    expect((await get(ref(host.db, `rooms/${r.roomCode}/meta`))).exists()).toBe(true); // host still there
+    await leaveParty(host.db, r.roomCode, host.who, { accessCode: CODE, slotId: r.meta.slotId });
+    const other = await user("other");
+    expect((await get(ref(other.db, `rooms/${r.roomCode}/meta`))).exists()).toBe(false);
+    expect((await get(ref(other.db, `rooms/${r.roomCode}/messages`))).exists()).toBe(false);
+  });
+  it("nobody can delete a room that still has members", async () => {
+    const host = await user("host"), eve = await user("eve");
+    const r = await party(host.db, host.who);
+    if (!r.ok) throw new Error();
+    await expect(set(ref(eve.db, `rooms/${r.roomCode}`), null)).rejects.toThrow();
+    // and a non-deleting write at room level is never allowed
+    await expect(set(ref(eve.db, `rooms/${r.roomCode}`), { meta: { hostUid: eve.who.uid } })).rejects.toThrow();
+  });
+  it("reusing a slot sweeps away its old empty room", async () => {
+    await admin(`rooms/old-room-code-0000000`, "PUT", { meta: { hostUid: "x" }, messages: { a: { text: "old chat" } } });
+    await admin(`slots/${CODE}/party1`, "PUT", { roomCode: "old-room-code-0000000", lastSeen: Date.now() - 60_000 });
+    const a = await user("asha");
+    const r = await party(a.db, a.who);
+    expect(r.ok && r.meta.slotId).toBe("party1");
+    expect((await get(ref(a.db, `rooms/old-room-code-0000000/meta`))).exists()).toBe(false);
+  });
+});
+
 describe("joining and members", () => {
   it("lets 4 in and refuses a 5th", async () => {
     const host = await user("host");
@@ -209,5 +240,8 @@ describe("messages", () => {
     await expect(set(push(msgs), { uid: host.who.uid, name: "host", avatar: "🍿", type: "text", text: "x".repeat(501), at: serverTimestamp() })).rejects.toThrow();
     await expect(set(push(msgs), { uid: "someone-else", name: "host", avatar: "🍿", type: "text", text: "spoof", at: serverTimestamp() })).rejects.toThrow();
     await expect(set(push(ref(eve.db, `rooms/${r.roomCode}/messages`)), { uid: eve.who.uid, name: "eve", avatar: "🍿", type: "text", text: "hi", at: serverTimestamp() })).rejects.toThrow();
+    // reactions are short (a single emoji), system/text lines can be longer
+    await set(push(msgs), { uid: host.who.uid, name: "host", avatar: "🍿", type: "reaction", text: "👍🏽", at: serverTimestamp() });
+    await expect(set(push(msgs), { uid: host.who.uid, name: "host", avatar: "🍿", type: "reaction", text: "this is not an emoji at all", at: serverTimestamp() })).rejects.toThrow();
   });
 });

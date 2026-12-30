@@ -63,9 +63,4 @@ export function livePosition(s: PlayerState, now = Date.now()) {
   return s.playing && !s.buffering && !s.ad ? s.position + (now - s.at) / 1000 : s.position;
 }
 
-export function formatTime(sec: number) {
-  const t = Math.max(0, Math.floor(sec));
-  const h = Math.floor(t / 3600), m = Math.floor((t % 3600) / 60), s = t % 60;
-  const mm = h ? String(m).padStart(2, "0") : String(m);
-  return `${h ? h + ":" : ""}${mm}:${String(s).padStart(2, "0")}`;
-}
+export { formatTime } from "../lib/format";

@@ -1,17 +1,25 @@
-// In a party: invite, members, sync status, control mode.
+// In a party: invite + leave, sync status, who's here, control mode, then chat with reactions.
 import { useState } from "react";
 import { inviteLink } from "../../../shared/protocol";
+import { useChat } from "../hooks/useChat";
 import type { useParty } from "../hooks/useParty";
+import type { Who } from "../lib/rooms";
 import type { SyncStatus } from "../lib/sync";
-import { Button, Notice } from "./ui";
+import Chat from "./Chat";
+import FloatingReactions from "./FloatingReactions";
+import ReactionBar from "./ReactionBar";
+import { Button } from "./ui";
 
 type Party = ReturnType<typeof useParty>;
 
-export default function PartyView({ party, roomCode, myUid }: { party: Party; roomCode: string; myUid: string }) {
+export default function PartyView({ party, roomCode, who, collapsed }: { party: Party; roomCode: string; who: Who; collapsed: boolean }) {
   const { meta, members, status, isHost, canControl } = party;
+  const chat = useChat(roomCode, who, collapsed);
   const [copied, setCopied] = useState<"ok" | "fail" | null>(null);
   if (!meta) return null;
   const link = inviteLink(meta.pageUrl, roomCode);
+  const typing = new Set(chat.othersTyping);
+  const typingNames = members.filter((m) => typing.has(m.uid)).map((m) => m.name);
 
   const copy = async () => {
     try {
@@ -24,76 +32,86 @@ export default function PartyView({ party, roomCode, myUid }: { party: Party; ro
   };
 
   return (
-    <div className="flex flex-col gap-3 p-3">
-      <div className="flex gap-2">
-        <Button variant="primary" className="flex-1" onClick={copy}>{copied === "ok" ? "Link copied ✓" : "Copy invite link"}</Button>
-        <Button variant="danger" onClick={party.leave}>Leave</Button>
-      </div>
-      {copied === "fail" && (
-        <div className="space-y-1">
-          <p className="text-xs text-muted">Couldn't copy automatically. Select and copy:</p>
-          <input readOnly value={link} onFocus={(e) => e.currentTarget.select()} className="w-full rounded-md bg-raised px-2 py-1.5 text-xs" aria-label="Invite link" />
+    <div className="flex min-h-0 flex-1 flex-col">
+      <div className="space-y-2 border-b border-white/5 p-3">
+        <div className="flex gap-2">
+          <Button variant="primary" className="flex-1 py-1.5" onClick={copy}>{copied === "ok" ? "Link copied ✓" : "Copy invite link"}</Button>
+          <Button variant="danger" className="py-1.5" onClick={party.leave}>Leave</Button>
         </div>
-      )}
+        {copied === "fail" && (
+          <input readOnly value={link} onFocus={(e) => e.currentTarget.select()} aria-label="Invite link (copy it)"
+            className="w-full rounded-md bg-raised px-2 py-1.5 text-xs" />
+        )}
 
-      <StatusBanner status={status} onResync={party.resync} pageUrl={inviteLink(meta.pageUrl, roomCode)} canControl={canControl} />
+        <StatusBanner status={status} onResync={party.resync} partyUrl={link} canControl={canControl} />
 
-      <section aria-label="People in this party">
-        <h2 className="mb-1.5 text-xs font-semibold text-muted">In this party ({members.length}/4)</h2>
-        <ul className="space-y-1">
+        <ul className="flex flex-wrap gap-1.5" aria-label={`In this party: ${members.length} of 4`}>
           {members.map((m) => (
-            <li key={m.uid} className="flex items-center gap-2 rounded-md bg-raised px-2.5 py-1.5">
-              <span className="text-lg" aria-hidden="true">{m.avatar}</span>
-              <span className="min-w-0 flex-1 truncate">{m.name}{m.uid === myUid && <span className="text-muted"> (you)</span>}</span>
-              {m.buffering && <span className="text-[11px] text-amber-300">buffering…</span>}
-              {m.uid === meta.hostUid && <span className="rounded bg-accent/25 px-1.5 text-[11px] text-accent">host</span>}
+            <li key={m.uid} className="flex items-center gap-1 rounded-full bg-raised py-0.5 pl-1.5 pr-2 text-xs"
+              title={m.uid === meta.hostUid ? `${m.name} (host)` : m.name}>
+              <span aria-hidden="true">{m.avatar}</span>
+              <span className="max-w-24 truncate">{m.name}{m.uid === who.uid ? " (you)" : ""}</span>
+              {m.uid === meta.hostUid && <span className="text-[10px] font-semibold text-accent">HOST</span>}
+              {m.buffering && <span className="text-[10px] text-amber-300">loading</span>}
+              {typing.has(m.uid) && <span className="text-muted" aria-label="typing">…</span>}
             </li>
           ))}
         </ul>
-      </section>
 
-      <section aria-label="Who can control playback" className="space-y-1.5">
-        <h2 className="text-xs font-semibold text-muted">Who can play, pause and seek</h2>
-        <div className="grid grid-cols-2 gap-1.5" role="radiogroup">
-          {(["anyone", "host"] as const).map((m) => (
-            <button key={m} role="radio" aria-checked={meta.controlMode === m} disabled={!isHost} onClick={() => party.setMode(m)}
-              className={`rounded-md px-2 py-1.5 text-xs ${meta.controlMode === m ? "bg-accent/25 text-text ring-1 ring-accent" : "bg-raised text-muted"} ${isHost ? "hover:brightness-125" : "cursor-default"}`}>
-              {m === "anyone" ? "Anyone" : "Only host"}
-            </button>
-          ))}
+        <div className="flex items-center gap-2 text-[11px] text-muted">
+          <span>Controls:</span>
+          <div className="flex overflow-hidden rounded-md bg-raised" role="radiogroup" aria-label="Who can play, pause and seek">
+            {(["anyone", "host"] as const).map((m) => (
+              <button key={m} role="radio" aria-checked={meta.controlMode === m} disabled={!isHost} onClick={() => party.setMode(m)}
+                title={isHost ? undefined : "Only the host can change this"}
+                className={`px-2 py-0.5 ${meta.controlMode === m ? "bg-accent/30 text-text" : ""} ${isHost ? "hover:text-text" : "cursor-default"}`}>
+                {m === "anyone" ? "Anyone" : "Only host"}
+              </button>
+            ))}
+          </div>
         </div>
-        {!isHost && <p className="text-[11px] text-muted">Only the host can change this.</p>}
-      </section>
+      </div>
+
+      <Chat
+        messages={chat.messages}
+        myUid={who.uid}
+        typingNames={typingNames}
+        onSend={chat.sendText}
+        onKeystroke={chat.onKeystroke}
+        overlay={<FloatingReactions floaters={chat.floaters} />}
+        toolbar={<ReactionBar onReact={chat.react} />}
+      />
     </div>
   );
 }
 
-function StatusBanner({ status, onResync, pageUrl, canControl }: { status: SyncStatus; onResync: () => void; pageUrl: string; canControl: boolean }) {
+function StatusBanner({ status, onResync, partyUrl, canControl }: { status: SyncStatus; onResync: () => void; partyUrl: string; canControl: boolean }) {
+  const base = "rounded-md px-2.5 py-1.5 text-xs";
+  const warn = `${base} bg-amber-500/15 text-amber-200`;
   switch (status.kind) {
     case "synced":
-      return <Notice>✓ In sync{canControl ? "" : " · the host controls playback"}</Notice>;
+      return <p role="status" className={`${base} bg-emerald-500/10 text-emerald-300`}>✓ In sync{canControl ? "" : " · the host controls playback"}</p>;
     case "idle":
-      return <Notice>Connecting to the party…</Notice>;
+      return <p role="status" className={`${base} bg-raised text-muted`}>Connecting to the party…</p>;
     case "no-video":
-      return <Notice tone="warn">Waiting for the video player. If it doesn't appear, press play on the video once.</Notice>;
+      return <p role="status" className={warn}>Waiting for the video player. If it doesn't appear, press play once.</p>;
     case "video-mismatch":
       return (
-        <Notice tone="warn">
-          You're on a different video than the party.{" "}
-          <a className="font-semibold underline" href={pageUrl} target="_top">Go to the party's video</a>
-        </Notice>
+        <p role="status" className={warn}>
+          You're on a different video than the party. <a className="font-semibold underline" href={partyUrl} target="_top">Go to the party's video</a>
+        </p>
       );
     case "ad":
-      return <Notice tone="warn">Ad playing. You'll be synced when it ends.</Notice>;
+      return <p role="status" className={warn}>Ad playing. You'll be synced when it ends.</p>;
     case "waiting":
-      return <Notice tone="warn">Paused: waiting for {status.names.join(", ")} to load…</Notice>;
+      return <p role="status" className={warn}>Paused: waiting for {status.names.join(", ")} to load…</p>;
     case "autoplay-blocked":
       return (
-        <Notice tone="warn">
-          Your browser blocked autoplay. <Button variant="primary" className="ml-1 px-2 py-1 text-xs" onClick={onResync}>Click to sync</Button>
-        </Notice>
+        <p role="status" className={warn}>
+          Your browser blocked autoplay. <button className="ml-1 rounded bg-accent px-2 py-0.5 font-semibold text-white" onClick={onResync}>Click to sync</button>
+        </p>
       );
     case "not-allowed":
-      return <Notice tone="warn">Only the host can control playback in this party.</Notice>;
+      return <p role="status" className={warn}>Only the host can control playback in this party.</p>;
   }
 }

@@ -82,6 +82,9 @@ export async function createParty(
     }
   }
   if (!claimed) return { ok: false, error: "all-busy" };
+  // The slot's previous room is over (it was empty): sweep it away.
+  const previous = slots[claimed]?.roomCode;
+  if (previous && previous !== roomCode) await deleteRoomIfEmpty(db, previous);
 
   const metaRef = ref(db, `rooms/${roomCode}/meta`);
   await set(metaRef, {
@@ -133,11 +136,17 @@ export async function leaveParty(db: Database, roomCode: string, who: Who, slot?
   await onDisconnect(memberRef).cancel();
   await remove(ref(db, `rooms/${roomCode}/typing/${who.uid}`)).catch(() => {});
   await remove(memberRef);
-  // Last one out frees the Daily room for the next party (only possible with the access code).
-  if (slot?.accessCode) {
-    const left = await get(ref(db, `rooms/${roomCode}/members`));
-    if (!left.exists()) await releaseSlot(db, slot.accessCode, slot.slotId, roomCode).catch(() => {});
+  // Last one out deletes the room (chat included) and frees the Daily room for the next party.
+  const left = await get(ref(db, `rooms/${roomCode}/members`)).catch(() => null);
+  if (left && !left.exists()) {
+    await deleteRoomIfEmpty(db, roomCode);
+    if (slot?.accessCode) await releaseSlot(db, slot.accessCode, slot.slotId, roomCode).catch(() => {});
   }
+}
+
+/** Deletes a whole room (meta, state, chat). The rules only allow it once nobody is in it. */
+export async function deleteRoomIfEmpty(db: Database, roomCode: string) {
+  await remove(ref(db, `rooms/${roomCode}`)).catch(() => {});
 }
 
 export function postSystem(db: Database, roomCode: string, who: Who, text: string) {

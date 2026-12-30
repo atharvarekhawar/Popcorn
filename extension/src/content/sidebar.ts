@@ -62,10 +62,13 @@ export class Sidebar {
                background: #7C5CFF; color: #fff; border: 0; border-radius: 8px 0 0 8px; padding: 10px 8px;
                font: 600 18px system-ui, sans-serif; cursor: pointer; }
         .tab.show { display: block; }
+        .badge { position: absolute; top: -6px; left: -6px; min-width: 18px; height: 18px; padding: 0 5px; box-sizing: border-box;
+                 border-radius: 9px; background: #E5484D; color: #fff; font: 700 11px/18px system-ui, sans-serif; text-align: center; }
+        .badge[hidden] { display: none; }
         .tab:focus-visible { outline: 2px solid #F2F0F7; outline-offset: 2px; }
       </style>
       <div class="panel"></div>
-      <button class="tab" aria-label="Open Popcorn sidebar" title="Open Popcorn">🍿</button>
+      <button class="tab" aria-label="Open Popcorn sidebar" title="Open Popcorn">🍿<span class="badge" hidden></span></button>
     `;
     const panel = shadow.querySelector<HTMLDivElement>(".panel")!;
     const frame = document.createElement("iframe");
@@ -92,6 +95,14 @@ export class Sidebar {
     if (!this.host) return;
     const parent = (document.fullscreenElement as HTMLElement | null) ?? document.documentElement;
     if (this.host.parentElement !== parent) parent.appendChild(this.host);
+  }
+
+  setBadge(count: number) {
+    const badge = this.tab?.querySelector<HTMLSpanElement>(".badge");
+    if (!badge || !this.tab) return;
+    badge.hidden = count <= 0;
+    badge.textContent = count > 99 ? "99+" : String(count);
+    this.tab.setAttribute("aria-label", count > 0 ? `Open Popcorn sidebar, ${count} unread` : "Open Popcorn sidebar");
   }
 
   setCollapsed(collapsed: boolean) {
