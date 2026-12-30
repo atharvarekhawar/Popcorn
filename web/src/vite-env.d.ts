@@ -6,5 +6,6 @@ interface ImportMetaEnv {
   readonly VITE_FB_DATABASE_URL?: string;
   readonly VITE_FB_PROJECT_ID?: string;
   readonly VITE_FB_APP_ID?: string;
+  readonly VITE_FB_EMULATOR?: string;
 }
 interface ImportMeta { readonly env: ImportMetaEnv }

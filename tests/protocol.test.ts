@@ -42,3 +42,11 @@ describe("validators", () => {
     expect(isWebToExt({ ns: NS, type: "open-call-window", dailyUrl: "https://evil.com/x" })).toBe(false);
   });
 });
+
+describe("asUser flag", () => {
+  it("is optional and must be boolean", () => {
+    expect(isWebToExt({ ns: NS, type: "player-command", command: { cmd: "play" }, asUser: true })).toBe(true);
+    expect(isWebToExt({ ns: NS, type: "player-command", command: { cmd: "play" } })).toBe(true);
+    expect(isWebToExt({ ns: NS, type: "player-command", command: { cmd: "play" }, asUser: "yes" })).toBe(false);
+  });
+});

@@ -70,7 +70,7 @@ export class Sidebar {
     const panel = shadow.querySelector<HTMLDivElement>(".panel")!;
     const frame = document.createElement("iframe");
     frame.src = chrome.runtime.getURL(`sidebar.html?ch=${this.channel}`);
-    frame.allow = "camera; microphone; autoplay";
+    frame.allow = "camera; microphone; autoplay; clipboard-write";
     frame.title = "Popcorn watch party";
     panel.appendChild(frame);
     const tab = shadow.querySelector<HTMLButtonElement>(".tab")!;

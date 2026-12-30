@@ -1,0 +1,148 @@
+// Everything about the room we're in: live meta/state/members, the sync engine, presence and heartbeat.
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { onValue, ref } from "firebase/database";
+import type { PlayerState } from "../../../shared/protocol";
+import { onExtMessage, send } from "../lib/bridge";
+import { db, serverNow } from "../lib/firebase";
+import {
+  addMember, heartbeatSlot, leaveParty, maybeTakeOverHost, setBuffering, setControlMode, setVideo, writeState, type Who,
+} from "../lib/rooms";
+import { DRIFT_CHECK_MS, SyncEngine, type SyncStatus } from "../lib/sync";
+import { SLOT_HEARTBEAT_MS, type ControlMode, type Member, type RoomMeta, type RoomState } from "../lib/types";
+
+export function useParty(roomCode: string, who: Who, accessCode: string, pageUrl: string, onLeft: () => void) {
+  const database = db!;
+  const [meta, setMeta] = useState<RoomMeta | null>(null);
+  const [members, setMembers] = useState<Record<string, Member>>({});
+  const [status, setStatus] = useState<SyncStatus>({ kind: "idle" });
+  const [ended, setEnded] = useState(false);
+  const engineRef = useRef<SyncEngine | null>(null);
+  const metaRef = useRef<RoomMeta | null>(null);
+  const playerRef = useRef<PlayerState | null>(null);
+
+  const isHost = !!meta && meta.hostUid === who.uid;
+  const canControl = !!meta && (meta.controlMode === "anyone" || isHost);
+
+  // Sync engine, wired to the extension and the database.
+  useEffect(() => {
+    const engine = new SyncEngine({
+      uid: who.uid,
+      serverNow,
+      now: Date.now,
+      sendCommand: (command) => send({ type: "player-command", command }),
+      writeState: (s) => writeState(database, roomCode, who.uid, s),
+      setBuffering: (b) => void setBuffering(database, roomCode, who.uid, b).catch(() => {}),
+      onStatus: setStatus,
+      setTimeout: (fn, ms) => window.setTimeout(fn, ms),
+      clearTimeout: (t) => window.clearTimeout(t as number),
+    });
+    engineRef.current = engine;
+
+    const offExt = onExtMessage((m) => {
+      if (m.type === "player-state") {
+        playerRef.current = m.state;
+        engine.onPlayerState(m.state);
+      } else if (m.type === "player-event") {
+        playerRef.current = m.state;
+        engine.onPlayerEvent(m.event, m.cause, m.state);
+        // The host moving to a new video moves the party.
+        const mt = metaRef.current;
+        if (m.event === "videochange" && mt && mt.hostUid === who.uid && m.state.videoId && m.state.videoId !== mt.videoId) {
+          // pageUrl arrives with page-info right after; give it a moment.
+          setTimeout(() => adoptRef.current(), 800);
+        }
+      } else if (m.type === "player-error" && m.text.startsWith("autoplay-blocked")) {
+        engine.onAutoplayBlocked();
+      }
+    });
+    send({ type: "player-command", command: { cmd: "get-state" } });
+
+    const offState = onValue(ref(database, `rooms/${roomCode}/state`), (s) => engine.onRoomState(s.val() as RoomState | null));
+    const tick = window.setInterval(() => engine.tick(), DRIFT_CHECK_MS);
+
+    return () => {
+      offExt();
+      offState();
+      clearInterval(tick);
+      engine.destroy();
+      engineRef.current = null;
+    };
+  }, [database, roomCode, who.uid]);
+
+  // Page URL for the host's video adoption (latest value, without re-running effects).
+  const pageUrlRef = useRef(pageUrl);
+  pageUrlRef.current = pageUrl;
+  const adoptRef = useRef(() => {});
+  adoptRef.current = () => {
+    const p = playerRef.current;
+    if (!p?.videoId || !engineRef.current?.adoptVideo()) return;
+    void setVideo(database, roomCode, p.videoId, pageUrlRef.current || metaRef.current?.pageUrl || "").catch(() => {});
+  };
+
+  // Meta and members.
+  useEffect(() => {
+    const offMeta = onValue(ref(database, `rooms/${roomCode}/meta`), (s) => {
+      const m = s.val() as RoomMeta | null;
+      metaRef.current = m;
+      setMeta(m);
+      if (!m) setEnded(true);
+    });
+    const offMembers = onValue(ref(database, `rooms/${roomCode}/members`), (s) => setMembers((s.val() ?? {}) as Record<string, Member>));
+    return () => {
+      offMeta();
+      offMembers();
+    };
+  }, [database, roomCode]);
+
+  // Re-add ourselves after a connection drop (onDisconnect removed our member entry).
+  useEffect(() => {
+    let first = true;
+    return onValue(ref(database, ".info/connected"), (s) => {
+      if (s.val() !== true) return;
+      if (first) { first = false; return; } // initial join already added us
+      void addMember(database, roomCode, who).catch(() => {});
+    });
+  }, [database, roomCode, who]);
+
+  // Feed the engine: control rights and who's buffering.
+  useEffect(() => {
+    engineRef.current?.setCanControl(canControl);
+  }, [canControl]);
+  useEffect(() => {
+    const names = Object.entries(members).filter(([uid, m]) => uid !== who.uid && m.buffering).map(([, m]) => m.name);
+    engineRef.current?.setWaitingFor(names);
+  }, [members, who.uid]);
+
+  // Host handover if the host left.
+  useEffect(() => {
+    if (meta && Object.keys(members).length) void maybeTakeOverHost(database, roomCode, meta, members, who.uid).catch(() => {});
+  }, [database, roomCode, meta, members, who.uid]);
+
+  // Host keeps the slot alive (needs the access code, so only hosts who have it).
+  useEffect(() => {
+    if (!isHost || !accessCode || !meta) return;
+    const beat = () => void heartbeatSlot(database, accessCode, meta.slotId, roomCode).catch(() => {});
+    beat();
+    const t = window.setInterval(beat, SLOT_HEARTBEAT_MS);
+    return () => clearInterval(t);
+  }, [database, isHost, accessCode, meta?.slotId, roomCode]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const leave = useCallback(async () => {
+    const slotId = metaRef.current?.slotId;
+    await leaveParty(database, roomCode, who, accessCode && slotId ? { accessCode, slotId } : undefined).catch(() => {});
+    send({ type: "room-joined", roomCode: null });
+    onLeft();
+  }, [database, roomCode, who, accessCode, onLeft]);
+
+  const setMode = useCallback((m: ControlMode) => void setControlMode(database, roomCode, m), [database, roomCode]);
+  const resync = useCallback(() => {
+    engineRef.current?.resync();
+  }, []);
+
+  const memberList = useMemo(
+    () => Object.entries(members).map(([uid, m]) => ({ uid, ...m })).sort((a, b) => (a.joinedAt ?? 0) - (b.joinedAt ?? 0)),
+    [members],
+  );
+
+  return { meta, members: memberList, status, isHost, canControl, ended, leave, setMode, resync };
+}

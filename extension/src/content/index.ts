@@ -1,7 +1,7 @@
 // Content script (isolated world, document_start).
 // Owns the sidebar, the player adapter, and the port to the sidebar relay (through the background).
 import {
-  NS, detectService, isPortControl, isRelayToContent,
+  NS, ROOM_CODE_RE, detectService, isPortControl, isRelayToContent, stripInvite,
   type ContentToRelay, type PlayerCommand, type PlayerEvent, type ServiceId,
 } from "../../../shared/protocol";
 import { Sidebar } from "./sidebar";
@@ -15,7 +15,7 @@ const INVITE_KEY = "popcorn:invite";
 // 1. Grab the invite code before the site's router rewrites the URL.
 try {
   const code = new URL(location.href).searchParams.get(INVITE_PARAM);
-  if (code && /^[A-Za-z0-9_-]{16,64}$/.test(code)) sessionStorage.setItem(INVITE_KEY, code);
+  if (code && ROOM_CODE_RE.test(code)) sessionStorage.setItem(INVITE_KEY, code);
 } catch {
   /* ignore */
 }
@@ -48,7 +48,11 @@ function post(msg: ContentToRelay) {
 }
 
 function pageInfo(): ContentToRelay {
-  return { ns: NS, type: "page-info", service: detectService(location.href), pageUrl: location.href };
+  const invite = sessionStorage.getItem(INVITE_KEY);
+  return {
+    ns: NS, type: "page-info", service: detectService(location.href),
+    pageUrl: stripInvite(location.href), invite: invite && ROOM_CODE_RE.test(invite) ? invite : null,
+  };
 }
 
 function sendState() {
@@ -94,7 +98,7 @@ function onPlayerEvent(event: PlayerEvent) {
   post({ ns: NS, type: "player-event", event, cause, state });
 }
 
-async function runCommand(c: PlayerCommand) {
+async function runCommand(c: PlayerCommand, asUser = false) {
   if (!adapter) {
     post({ ns: NS, type: "player-error", code: "no-adapter", text: "No player on this page yet." });
     return;
@@ -104,19 +108,21 @@ async function runCommand(c: PlayerCommand) {
     post({ ns: NS, type: "player-error", code: "no-video", text: "Open a video first." });
     return;
   }
-  log("command", c);
+  log("command", c, asUser ? "(as user)" : "");
+  // Commands from on-screen controls should look like the viewer's own actions, so no echo expected.
+  const expect = (e: PlayerEvent) => { if (!asUser) echo.expect(e); };
   try {
     switch (c.cmd) {
       case "play":
-        if (!s.playing) echo.expect("play");
+        if (!s.playing) expect("play");
         await adapter.play();
         break;
       case "pause":
-        if (s.playing) echo.expect("pause");
+        if (s.playing) expect("pause");
         adapter.pause();
         break;
       case "seek":
-        if (Math.abs(s.position - c.seconds) > 0.05) echo.expect("seek");
+        if (Math.abs(s.position - c.seconds) > 0.05) expect("seek");
         adapter.seek(c.seconds);
         break;
       case "set-volume":
@@ -156,7 +162,12 @@ function connect() {
     }
     if (!isRelayToContent(msg)) return;
     if (msg.type === "set-collapsed") sidebar?.setCollapsed(msg.collapsed);
-    else if (msg.type === "player-command") void runCommand(msg.command);
+    else if (msg.type === "player-command") void runCommand(msg.command, msg.asUser === true);
+    else if (msg.type === "room-joined") {
+      // Remember the room for this tab so a refresh (or next episode) rejoins it.
+      if (msg.roomCode) sessionStorage.setItem(INVITE_KEY, msg.roomCode);
+      else sessionStorage.removeItem(INVITE_KEY);
+    }
   });
   port.onDisconnect.addListener(() => {
     port = null;

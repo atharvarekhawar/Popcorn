@@ -3,8 +3,8 @@
 // It caches the last page info / player state so the web app can be brought up to date after
 // a reload of the app or a restart of the background worker.
 import {
-  NS, PROTOCOL_VERSION, isContentToRelay, isPortControl, isWebToExt,
-  type ContentToRelay, type ExtToWeb, type ServiceId, type RelayToContent,
+  NS, PROTOCOL_VERSION, isContentToRelay, isPortControl, isProfile, isWebToExt,
+  type ContentToRelay, type ExtToWeb, type Profile, type ServiceId, type RelayToContent,
 } from "../../../shared/protocol";
 
 const WEB_ORIGIN = __WEB_ORIGIN__;
@@ -15,6 +15,11 @@ const daily = params.get("daily") ?? "";
 
 let service: ServiceId = "unknown";
 let pageUrl = "";
+let invite: string | null = null;
+let profile: Profile | null = null;
+const profileLoaded = chrome.storage.local.get("profile").then((r) => {
+  profile = isProfile(r.profile) ? r.profile : null;
+});
 let webReady = false;
 let contentLinked = false;
 let lastPlayer: Extract<ContentToRelay, { type: "player-state" | "player-event" }> | null = null;
@@ -25,7 +30,7 @@ appUrl.searchParams.set("mode", mode === "call-window" ? "call" : "panel");
 if (daily) appUrl.searchParams.set("daily", daily);
 
 const frame = document.createElement("iframe");
-frame.allow = "camera; microphone; autoplay";
+frame.allow = "camera; microphone; autoplay; clipboard-write";
 frame.title = "Popcorn";
 frame.src = appUrl.toString();
 document.body.appendChild(frame);
@@ -42,7 +47,12 @@ function toWeb(msg: ExtToWeb) {
 }
 
 function syncWeb() {
-  toWeb({ ns: NS, type: "hello", protocol: PROTOCOL_VERSION, extVersion: chrome.runtime.getManifest().version, service, pageUrl, mode });
+  if (!webReady) return;
+  void profileLoaded.then(sendAll);
+}
+
+function sendAll() {
+  toWeb({ ns: NS, type: "hello", protocol: PROTOCOL_VERSION, extVersion: chrome.runtime.getManifest().version, service, pageUrl, mode, invite, profile });
   if (mode !== "panel") return;
   toWeb({ ns: NS, type: "link", content: contentLinked });
   if (lastPlayer) toWeb({ ns: NS, type: "player-state", state: lastPlayer.state });
@@ -78,6 +88,7 @@ function connect() {
     if (msg.type === "page-info") {
       service = msg.service;
       pageUrl = msg.pageUrl;
+      invite = msg.invite;
       syncWeb();
       return;
     }
@@ -110,7 +121,15 @@ window.addEventListener("message", (e) => {
       toContent({ ns: NS, type: "set-collapsed", collapsed: msg.collapsed });
       break;
     case "player-command":
-      toContent({ ns: NS, type: "player-command", command: msg.command });
+      toContent({ ns: NS, type: "player-command", command: msg.command, asUser: msg.asUser === true });
+      break;
+    case "save-profile":
+      profile = msg.profile;
+      void chrome.storage.local.set({ profile }).then(syncWeb);
+      break;
+    case "room-joined":
+      invite = msg.roomCode;
+      toContent({ ns: NS, type: "room-joined", roomCode: msg.roomCode });
       break;
     case "log":
       console[msg.level]("[popcorn web]", msg.text);

@@ -2,9 +2,22 @@
 // is defined here. Each one carries `ns: "popcorn"` so we can ignore unrelated postMessage traffic.
 
 export const NS = "popcorn" as const;
-export const PROTOCOL_VERSION = 2;
+export const PROTOCOL_VERSION = 3;
+
+/** Room codes: 16+ random URL-safe characters. */
+export const ROOM_CODE_RE = /^[A-Za-z0-9_-]{16,64}$/;
 
 export type ServiceId = "youtube" | "netflix" | "prime" | "unknown";
+
+// ---- Profile (stored in chrome.storage.local so it is shared across sites) ------------------------
+export const AVATARS = ["🍿", "🎬", "🦊", "🐼", "🐸", "🐙", "🦄", "🐯", "🐵", "🐧", "🌵", "🍕"] as const;
+export const ACCESS_CODE_RE = /^[A-Za-z0-9_-]{20,128}$/;
+
+export interface Profile {
+  name: string; // 1..32 chars
+  avatar: string; // one of AVATARS
+  accessCode: string; // "" if not set; only needed to create a party
+}
 
 // ---- Player ------------------------------------------------------------------------------------
 export type PlayerEvent = "play" | "pause" | "seek" | "buffering" | "videochange" | "ad";
@@ -35,7 +48,7 @@ export type PlayerErrorCode = "no-adapter" | "no-video" | "api-missing" | "comma
 
 // ---- Relay (sidebar.html) -> web app ------------------------------------------------------------
 export type ExtToWeb =
-  | { ns: typeof NS; type: "hello"; protocol: number; extVersion: string; service: ServiceId; pageUrl: string; mode: "panel" | "call-window" }
+  | { ns: typeof NS; type: "hello"; protocol: number; extVersion: string; service: ServiceId; pageUrl: string; mode: "panel" | "call-window"; invite: string | null; profile: Profile | null }
   | { ns: typeof NS; type: "link"; content: boolean } // is the page's content script currently connected?
   | { ns: typeof NS; type: "player-event"; event: PlayerEvent; cause: EventCause; state: PlayerState }
   | { ns: typeof NS; type: "player-state"; state: PlayerState }
@@ -46,19 +59,24 @@ export type WebToExt =
   | { ns: typeof NS; type: "web-ready"; protocol: number }
   | { ns: typeof NS; type: "open-call-window"; dailyUrl: string }
   | { ns: typeof NS; type: "set-collapsed"; collapsed: boolean }
-  | { ns: typeof NS; type: "player-command"; command: PlayerCommand }
+  // asUser: treat the resulting player events as the viewer's own actions (shared with the party),
+  // instead of echoes of a sync command. Used by on-screen controls.
+  | { ns: typeof NS; type: "player-command"; command: PlayerCommand; asUser?: boolean }
+  | { ns: typeof NS; type: "room-joined"; roomCode: string | null } // remembered by the tab so a refresh rejoins
+  | { ns: typeof NS; type: "save-profile"; profile: Profile }
   | { ns: typeof NS; type: "log"; level: "info" | "warn" | "error"; text: string };
 
 // ---- Content script <-> relay (ports, routed by the background) ---------------------------------
 export type ContentToRelay =
-  | { ns: typeof NS; type: "page-info"; service: ServiceId; pageUrl: string }
+  | { ns: typeof NS; type: "page-info"; service: ServiceId; pageUrl: string; invite: string | null }
   | { ns: typeof NS; type: "player-event"; event: PlayerEvent; cause: EventCause; state: PlayerState }
   | { ns: typeof NS; type: "player-state"; state: PlayerState }
   | { ns: typeof NS; type: "player-error"; code: PlayerErrorCode; text: string };
 
 export type RelayToContent =
   | { ns: typeof NS; type: "set-collapsed"; collapsed: boolean }
-  | { ns: typeof NS; type: "player-command"; command: PlayerCommand };
+  | { ns: typeof NS; type: "player-command"; command: PlayerCommand; asUser?: boolean }
+  | { ns: typeof NS; type: "room-joined"; roomCode: string | null };
 
 // ---- Background -> either port end ---------------------------------------------------------------
 export type PortControl =
@@ -83,7 +101,17 @@ const isStr = (v: unknown, max = 2048): v is string => typeof v === "string" && 
 const isBool = (v: unknown): v is boolean => typeof v === "boolean";
 const isNum = (v: unknown, min: number, max: number): v is number =>
   typeof v === "number" && Number.isFinite(v) && v >= min && v <= max;
+const isInvite = (v: unknown): v is string | null => v === null || (typeof v === "string" && ROOM_CODE_RE.test(v));
 const isVideoId = (v: unknown): v is string => typeof v === "string" && /^[A-Za-z0-9._:-]{0,128}$/.test(v);
+
+export function isProfile(v: unknown): v is Profile {
+  return (
+    isObj(v) &&
+    typeof v.name === "string" && v.name.trim().length >= 1 && v.name.length <= 32 &&
+    (AVATARS as readonly string[]).includes(v.avatar as string) &&
+    typeof v.accessCode === "string" && (v.accessCode === "" || ACCESS_CODE_RE.test(v.accessCode))
+  );
+}
 
 export function isPlayerState(v: unknown): v is PlayerState {
   return (
@@ -142,7 +170,9 @@ export function isExtToWeb(v: unknown): v is ExtToWeb {
         isStr(v.extVersion, 32) &&
         SERVICES.includes(v.service as ServiceId) &&
         isStr(v.pageUrl) &&
-        (v.mode === "panel" || v.mode === "call-window")
+        (v.mode === "panel" || v.mode === "call-window") &&
+        isInvite(v.invite) &&
+        (v.profile === null || isProfile(v.profile))
       );
     case "link":
       return isBool(v.content);
@@ -161,7 +191,11 @@ export function isWebToExt(v: unknown): v is WebToExt {
     case "set-collapsed":
       return isBool(v.collapsed);
     case "player-command":
-      return isPlayerCommand(v.command);
+      return isPlayerCommand(v.command) && (v.asUser === undefined || isBool(v.asUser));
+    case "room-joined":
+      return isInvite(v.roomCode);
+    case "save-profile":
+      return isProfile(v.profile);
     case "log":
       return (v.level === "info" || v.level === "warn" || v.level === "error") && isStr(v.text, 2000);
     default:
@@ -171,19 +205,37 @@ export function isWebToExt(v: unknown): v is WebToExt {
 
 export function isContentToRelay(v: unknown): v is ContentToRelay {
   if (!base(v)) return false;
-  if (v.type === "page-info") return SERVICES.includes(v.service as ServiceId) && isStr(v.pageUrl);
+  if (v.type === "page-info") return SERVICES.includes(v.service as ServiceId) && isStr(v.pageUrl) && isInvite(v.invite);
   return isPlayerMsg(v);
 }
 
 export function isRelayToContent(v: unknown): v is RelayToContent {
   if (!base(v)) return false;
   if (v.type === "set-collapsed") return isBool(v.collapsed);
-  if (v.type === "player-command") return isPlayerCommand(v.command);
+  if (v.type === "player-command") return isPlayerCommand(v.command) && (v.asUser === undefined || isBool(v.asUser));
+  if (v.type === "room-joined") return isInvite(v.roomCode);
   return false;
 }
 
 export function isPortControl(v: unknown): v is PortControl {
   return base(v) && (v.type === "peer-ready" || v.type === "peer-waiting" || v.type === "peer-gone");
+}
+
+/** The page URL with our invite parameter removed (what we share and compare). */
+export function stripInvite(url: string): string {
+  try {
+    const u = new URL(url);
+    u.searchParams.delete("popcorn");
+    return u.toString();
+  } catch {
+    return url;
+  }
+}
+
+export function inviteLink(pageUrl: string, roomCode: string): string {
+  const u = new URL(stripInvite(pageUrl));
+  u.searchParams.set("popcorn", roomCode);
+  return u.toString();
 }
 
 export function detectService(url: string): ServiceId {

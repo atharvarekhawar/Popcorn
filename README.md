@@ -31,9 +31,22 @@ npm run build:ext      # or: npm run watch:ext
 Then go to `chrome://extensions`, turn on Developer mode, click **Load unpacked** and pick `extension/dist`.
 The extension ID should match `VITE_EXTENSION_ID`. After rebuilding, click reload on the extension card and refresh the video tab.
 
+## Firebase
+
+The Firebase CLI is a dev dependency, so use it through `npx`:
+
+```sh
+npx firebase login
+npx firebase use --add          # pick your project; writes .firebaserc
+npx firebase deploy --only database   # publish database.rules.json
+```
+
+Room config lives in the database (never in git): `config/<ACCESS_CODE>/dailyRooms/party1..party4 = "https://DOMAIN.daily.co/partyN"`.
+
 ## Tests
 
 ```sh
-npm test               # unit tests (vitest)
+npm test               # unit tests (vitest): protocol, sync engine
+npm run test:rules     # room code + database.rules.json against the Firebase emulators (needs Java)
 npm run typecheck
 ```

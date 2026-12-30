@@ -1,0 +1,189 @@
+// Room operations against the Realtime Database. Every function takes the Database so tests
+// can run it against the emulator.
+import {
+  get, onDisconnect, push, ref, remove, runTransaction, serverTimestamp, set, update,
+  type Database,
+} from "firebase/database";
+import { randomCode } from "./ids";
+import { MAX_MEMBERS, SLOT_CLAIM_GRACE_MS, type ControlMode, type Member, type RoomMeta, type RoomState, type Slot } from "./types";
+
+export type CreateResult =
+  | { ok: true; roomCode: string; meta: RoomMeta }
+  | { ok: false; error: "bad-code" | "all-busy" };
+
+export type JoinResult =
+  | { ok: true; meta: RoomMeta }
+  | { ok: false; error: "not-found" | "full" };
+
+export interface Who {
+  uid: string;
+  name: string;
+  avatar: string;
+}
+
+/**
+ * A slot is free if empty, or if its room has nobody in it and it wasn't claimed/refreshed in the last
+ * 20 s (so a party that is still being created keeps it). Members vanish via onDisconnect, so a crashed
+ * or closed browser frees its slot within about a minute.
+ */
+export async function isSlotFree(db: Database, slot: Slot | null, serverNow: number): Promise<boolean> {
+  if (!slot) return true;
+  if (serverNow - slot.lastSeen < SLOT_CLAIM_GRACE_MS) return false;
+  const members = await get(ref(db, `rooms/${slot.roomCode}/members`));
+  return !members.exists();
+}
+
+/** Frees our slot at once (last person leaving). Needs the access code; no-op if reassigned. */
+export async function releaseSlot(db: Database, accessCode: string, slotId: string, roomCode: string) {
+  await runTransaction(ref(db, `slots/${accessCode}/${slotId}`), (cur: Slot | null) => {
+    // cur is null on the first pass (nothing cached): writing null is harmless, and if the server has
+    // a value the transaction re-runs with it.
+    if (cur && cur.roomCode !== roomCode) return; // someone else's now: abort
+    return null;
+  }, { applyLocally: false });
+}
+
+export async function createParty(
+  db: Database,
+  opts: {
+    who: Who;
+    accessCode: string;
+    service: RoomMeta["service"];
+    videoId: string;
+    pageUrl: string;
+    initial: { playing: boolean; position: number };
+    serverNow: () => number;
+  },
+): Promise<CreateResult> {
+  const { who, accessCode } = opts;
+  const cfg = await get(ref(db, `config/${accessCode}/dailyRooms`));
+  if (!cfg.exists()) return { ok: false, error: "bad-code" };
+  const rooms = cfg.val() as Record<string, string>;
+  const slots = ((await get(ref(db, `slots/${accessCode}`))).val() ?? {}) as Record<string, Slot>;
+
+  const roomCode = randomCode(20);
+  let claimed: string | null = null;
+
+  for (const slotId of Object.keys(rooms).sort()) {
+    const seen = slots[slotId] ?? null;
+    if (!(await isSlotFree(db, seen, opts.serverNow()))) continue;
+    // Claim with a transaction: only succeeds if nobody changed the slot since we looked.
+    const res = await runTransaction(
+      ref(db, `slots/${accessCode}/${slotId}`),
+      (cur: Slot | null) => {
+        if (cur && cur.roomCode !== seen?.roomCode) return; // someone else took it: abort
+        return { roomCode, lastSeen: serverTimestamp() };
+      },
+      { applyLocally: false },
+    );
+    if (res.committed) {
+      claimed = slotId;
+      break;
+    }
+  }
+  if (!claimed) return { ok: false, error: "all-busy" };
+
+  const metaRef = ref(db, `rooms/${roomCode}/meta`);
+  await set(metaRef, {
+    hostUid: who.uid,
+    service: opts.service,
+    videoId: opts.videoId,
+    pageUrl: opts.pageUrl,
+    controlMode: "anyone",
+    slotId: claimed,
+    dailyUrl: rooms[claimed],
+    createdAt: serverTimestamp(),
+  });
+  await addMember(db, roomCode, who);
+  await set(ref(db, `rooms/${roomCode}/state`), {
+    playing: opts.initial.playing,
+    position: opts.initial.position,
+    videoId: opts.videoId,
+    updatedAt: serverTimestamp(),
+    byUid: who.uid,
+    seq: 1,
+  });
+  const meta = (await get(metaRef)).val() as RoomMeta;
+  return { ok: true, roomCode, meta };
+}
+
+export async function joinParty(db: Database, roomCode: string, who: Who): Promise<JoinResult> {
+  const metaSnap = await get(ref(db, `rooms/${roomCode}/meta`));
+  if (!metaSnap.exists()) return { ok: false, error: "not-found" };
+  const members = ((await get(ref(db, `rooms/${roomCode}/members`))).val() ?? {}) as Record<string, Member>;
+  // Soft limit: the rules can't count children, so two people joining at the same instant could both get in.
+  if (!members[who.uid] && Object.keys(members).length >= MAX_MEMBERS) return { ok: false, error: "full" };
+  const rejoin = !!members[who.uid];
+  await addMember(db, roomCode, who);
+  if (!rejoin) await postSystem(db, roomCode, who, `${who.name} joined`);
+  return { ok: true, meta: metaSnap.val() as RoomMeta };
+}
+
+/** Writes our member entry and arranges for it (and our typing flag) to vanish if we disconnect. */
+export async function addMember(db: Database, roomCode: string, who: Who, extra: Partial<Member> = {}) {
+  const memberRef = ref(db, `rooms/${roomCode}/members/${who.uid}`);
+  await onDisconnect(memberRef).remove(); // registered first, so we never linger as a ghost
+  await set(memberRef, { name: who.name, avatar: who.avatar, joinedAt: serverTimestamp(), buffering: false, inCall: false, ...extra });
+  await onDisconnect(ref(db, `rooms/${roomCode}/typing/${who.uid}`)).remove();
+}
+
+export async function leaveParty(db: Database, roomCode: string, who: Who, slot?: { accessCode: string; slotId: string }) {
+  const memberRef = ref(db, `rooms/${roomCode}/members/${who.uid}`);
+  await postSystem(db, roomCode, who, `${who.name} left`).catch(() => {});
+  await onDisconnect(memberRef).cancel();
+  await remove(ref(db, `rooms/${roomCode}/typing/${who.uid}`)).catch(() => {});
+  await remove(memberRef);
+  // Last one out frees the Daily room for the next party (only possible with the access code).
+  if (slot?.accessCode) {
+    const left = await get(ref(db, `rooms/${roomCode}/members`));
+    if (!left.exists()) await releaseSlot(db, slot.accessCode, slot.slotId, roomCode).catch(() => {});
+  }
+}
+
+export function postSystem(db: Database, roomCode: string, who: Who, text: string) {
+  return set(push(ref(db, `rooms/${roomCode}/messages`)), {
+    uid: who.uid, name: who.name, avatar: who.avatar, type: "system", text: text.slice(0, 500), at: serverTimestamp(),
+  });
+}
+
+export function setBuffering(db: Database, roomCode: string, uid: string, buffering: boolean) {
+  return set(ref(db, `rooms/${roomCode}/members/${uid}/buffering`), buffering);
+}
+
+/** Host only: keeps our slot marked as in use. Only works for someone who knows the access code. */
+export async function heartbeatSlot(db: Database, accessCode: string, slotId: string, roomCode: string) {
+  await runTransaction(ref(db, `slots/${accessCode}/${slotId}`), (cur: Slot | null) => {
+    if (cur && cur.roomCode !== roomCode) return; // slot was reassigned: leave it alone
+    return { roomCode, lastSeen: serverTimestamp() };
+  }, { applyLocally: false });
+}
+
+export function setControlMode(db: Database, roomCode: string, mode: ControlMode) {
+  return update(ref(db, `rooms/${roomCode}/meta`), { controlMode: mode });
+}
+
+export function setVideo(db: Database, roomCode: string, videoId: string, pageUrl: string) {
+  return update(ref(db, `rooms/${roomCode}/meta`), { videoId, pageUrl });
+}
+
+/** If the host is gone, the longest-present member takes over. Returns true if we became host. */
+export async function maybeTakeOverHost(db: Database, roomCode: string, meta: RoomMeta, members: Record<string, Member>, myUid: string) {
+  if (members[meta.hostUid] || !members[myUid]) return false;
+  const next = Object.entries(members).sort((a, b) => (a[1].joinedAt ?? 0) - (b[1].joinedAt ?? 0) || a[0].localeCompare(b[0]))[0];
+  if (next?.[0] !== myUid) return false;
+  await update(ref(db, `rooms/${roomCode}/meta`), { hostUid: myUid });
+  return true;
+}
+
+/** Writes a new playback state with seq + 1. Rejects if the rules refuse (e.g. host-only mode). */
+export async function writeState(db: Database, roomCode: string, uid: string, s: { playing: boolean; position: number; videoId: string }) {
+  const res = await runTransaction(ref(db, `rooms/${roomCode}/state`), (cur: RoomState | null) => ({
+    playing: s.playing,
+    position: Math.max(0, Math.min(86400, s.position)),
+    videoId: s.videoId,
+    updatedAt: serverTimestamp(),
+    byUid: uid,
+    seq: (cur?.seq ?? 0) + 1,
+  }));
+  return res.committed;
+}

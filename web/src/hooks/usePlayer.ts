@@ -48,7 +48,7 @@ export function usePlayer() {
   const command = useCallback(
     (c: PlayerCommand) => {
       if (c.cmd !== "get-state") push({ kind: "command", at: Date.now(), command: c });
-      send({ type: "player-command", command: c });
+      send({ type: "player-command", command: c, asUser: true }); // on-screen control = the viewer's own action
     },
     [push],
   );

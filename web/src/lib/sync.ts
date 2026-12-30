@@ -1,0 +1,245 @@
+// Playback sync (plan section 8). Pure logic: no Firebase, no DOM, so it can be unit tested.
+// The engine is fed the room's shared state and this viewer's player, and decides which
+// commands to send to the player and which states to write to the room.
+import type { EventCause, PlayerCommand, PlayerEvent, PlayerState } from "../../../shared/protocol";
+import type { RoomState } from "./types";
+
+export const DRIFT_THRESHOLD_S = 1;
+export const DRIFT_CHECK_MS = 5000;
+export const SEEK_DEBOUNCE_MS = 250;
+export const BUFFER_REPORT_MS = 2000;
+
+/** Where the shared timeline is "now". */
+export function targetPosition(s: Pick<RoomState, "playing" | "position" | "updatedAt">, serverNow: number): number {
+  if (!s.playing) return s.position;
+  return Math.max(0, s.position + Math.max(0, serverNow - s.updatedAt) / 1000);
+}
+
+/** The local player's position extrapolated to now (state is sampled at `at`, local clock). */
+export function localPosition(p: PlayerState, now: number): number {
+  return p.playing && !p.buffering && !p.ad ? p.position + Math.max(0, now - p.at) / 1000 : p.position;
+}
+
+/** Commands needed to bring the local player to the target. */
+export function reconcile(local: { playing: boolean; position: number }, target: { playing: boolean; position: number }, threshold = DRIFT_THRESHOLD_S): PlayerCommand[] {
+  const cmds: PlayerCommand[] = [];
+  if (Math.abs(local.position - target.position) > threshold) cmds.push({ cmd: "seek", seconds: target.position });
+  if (local.playing !== target.playing) cmds.push({ cmd: target.playing ? "play" : "pause" });
+  return cmds;
+}
+
+export type SyncStatus =
+  | { kind: "idle" } // no room state yet
+  | { kind: "synced" }
+  | { kind: "no-video" } // player not ready
+  | { kind: "video-mismatch"; roomVideoId: string }
+  | { kind: "ad" }
+  | { kind: "waiting"; names: string[] } // someone is buffering: everyone paused
+  | { kind: "autoplay-blocked" }
+  | { kind: "not-allowed" }; // host-only mode and we're not the host
+
+export interface SyncDeps {
+  uid: string;
+  serverNow(): number;
+  now(): number;
+  sendCommand(c: PlayerCommand): void;
+  /** Writes a new room state; resolves false/rejects if refused. */
+  writeState(s: { playing: boolean; position: number; videoId: string }): Promise<boolean>;
+  setBuffering(b: boolean): void;
+  onStatus(s: SyncStatus): void;
+  setTimeout(fn: () => void, ms: number): unknown;
+  clearTimeout(t: unknown): void;
+}
+
+export class SyncEngine {
+  private room: RoomState | null = null;
+  private player: PlayerState | null = null;
+  private canControl = true;
+  private waitingFor: string[] = [];
+  private autoplayBlocked = false;
+  private notAllowedUntil = 0;
+  private seekTimer: unknown = null;
+  private bufferTimer: unknown = null;
+  private reportedBuffering = false;
+  private status: SyncStatus = { kind: "idle" };
+
+  constructor(private d: SyncDeps) {}
+
+  // ---- inputs -----------------------------------------------------------------------------------
+  setCanControl(v: boolean) {
+    this.canControl = v;
+  }
+
+  /** Names of other members buffering for 2 s+. Non-empty pauses everyone. */
+  setWaitingFor(names: string[]) {
+    const was = this.waitingFor.length > 0;
+    this.waitingFor = names;
+    if (was !== names.length > 0) this.apply();
+    else this.updateStatus();
+  }
+
+  onRoomState(s: RoomState | null) {
+    const first = this.room === null;
+    this.room = s;
+    // Our own writes are already reflected locally; applying them could undo a newer local action.
+    // (Except the first state we see, e.g. after a page refresh.)
+    if (s && s.byUid === this.d.uid && !first) return this.updateStatus();
+    this.apply();
+  }
+
+  /** Host moved to a new video (next episode, clicked another video): make it the party's video. */
+  adoptVideo() {
+    const p = this.player;
+    if (!p?.attached || !p.videoId || p.ad || p.videoId === this.room?.videoId) return false;
+    this.broadcast();
+    return true;
+  }
+
+  onPlayerState(p: PlayerState) {
+    const wasReady = this.isReady();
+    this.player = p;
+    if (!wasReady && this.isReady()) this.apply(); // late join / player just appeared / ad ended
+    else this.updateStatus();
+  }
+
+  onPlayerEvent(event: PlayerEvent, cause: EventCause, p: PlayerState) {
+    const wasReady = this.isReady();
+    this.player = p;
+
+    if (event === "buffering") return this.onBuffering(p.buffering);
+    if (event === "ad" || event === "videochange") {
+      if (!wasReady && this.isReady()) this.apply();
+      else this.updateStatus();
+      return;
+    }
+    if (cause === "command" || !this.isReady()) return this.updateStatus();
+
+    // A real user action on the page: play / pause / seek.
+    if (!this.canControl) {
+      this.notAllowedUntil = this.d.now() + 3000;
+      this.apply(); // snap back to the shared state
+      return;
+    }
+    if (event === "play") this.autoplayBlocked = false;
+    if (event === "seek") {
+      // Scrubbing fires many seeks: write once it settles.
+      if (this.seekTimer) this.d.clearTimeout(this.seekTimer);
+      this.seekTimer = this.d.setTimeout(() => {
+        this.seekTimer = null;
+        this.broadcast();
+      }, SEEK_DEBOUNCE_MS);
+      return;
+    }
+    if (this.seekTimer) {
+      this.d.clearTimeout(this.seekTimer);
+      this.seekTimer = null;
+    }
+    this.broadcast();
+  }
+
+  onAutoplayBlocked() {
+    this.autoplayBlocked = true;
+    this.updateStatus();
+  }
+
+  /** Called every DRIFT_CHECK_MS, and by "Click to sync". */
+  tick() {
+    this.apply();
+  }
+
+  resync() {
+    this.autoplayBlocked = false;
+    this.apply();
+  }
+
+  destroy() {
+    if (this.seekTimer) this.d.clearTimeout(this.seekTimer);
+    if (this.bufferTimer) this.d.clearTimeout(this.bufferTimer);
+  }
+
+  getStatus() {
+    return this.status;
+  }
+
+  // ---- internals --------------------------------------------------------------------------------
+  private isReady() {
+    const p = this.player;
+    return !!p && p.attached && !!p.videoId && !p.ad && (!this.room?.videoId || this.room.videoId === p.videoId);
+  }
+
+  private broadcast() {
+    const p = this.player;
+    if (!p) return;
+    const position = localPosition(p, this.d.now());
+    const next = { playing: p.playing, position, videoId: p.videoId };
+    // Reflect it locally at once so the drift check doesn't fight the pending write.
+    this.room = { ...next, updatedAt: this.d.serverNow(), byUid: this.d.uid, seq: (this.room?.seq ?? 0) + 1 };
+    this.d.writeState(next).then(
+      (ok) => { if (!ok) this.refused(); },
+      () => this.refused(),
+    );
+    this.updateStatus();
+  }
+
+  private refused() {
+    this.notAllowedUntil = this.d.now() + 3000;
+    this.updateStatus();
+    // The real room state arrives via onRoomState (Firebase reverts the optimistic write).
+  }
+
+  private onBuffering(b: boolean) {
+    if (b) {
+      if (!this.bufferTimer && !this.reportedBuffering) {
+        this.bufferTimer = this.d.setTimeout(() => {
+          this.bufferTimer = null;
+          this.reportedBuffering = true;
+          this.d.setBuffering(true);
+        }, BUFFER_REPORT_MS);
+      }
+    } else {
+      if (this.bufferTimer) {
+        this.d.clearTimeout(this.bufferTimer);
+        this.bufferTimer = null;
+      }
+      if (this.reportedBuffering) {
+        this.reportedBuffering = false;
+        this.d.setBuffering(false);
+      }
+    }
+    this.updateStatus();
+  }
+
+  private apply() {
+    const r = this.room, p = this.player;
+    if (r && p && this.isReady() && !this.seekTimer) {
+      const target = {
+        playing: r.playing && this.waitingFor.length === 0,
+        position: targetPosition(r, this.d.serverNow()),
+      };
+      const local = { playing: p.playing, position: localPosition(p, this.d.now()) };
+      // While autoplay is blocked, don't keep retrying play (it needs a click); seeks are fine.
+      for (const c of reconcile(local, target)) {
+        if (c.cmd === "play" && this.autoplayBlocked) continue;
+        this.d.sendCommand(c);
+      }
+    }
+    this.updateStatus();
+  }
+
+  private updateStatus() {
+    const p = this.player, r = this.room;
+    let s: SyncStatus;
+    if (!r) s = { kind: "idle" };
+    else if (!p || !p.attached || !p.videoId) s = { kind: "no-video" };
+    else if (r.videoId && r.videoId !== p.videoId) s = { kind: "video-mismatch", roomVideoId: r.videoId };
+    else if (p.ad) s = { kind: "ad" };
+    else if (this.autoplayBlocked) s = { kind: "autoplay-blocked" };
+    else if (this.waitingFor.length) s = { kind: "waiting", names: this.waitingFor };
+    else if (this.d.now() < this.notAllowedUntil) s = { kind: "not-allowed" };
+    else s = { kind: "synced" };
+    if (JSON.stringify(s) !== JSON.stringify(this.status)) {
+      this.status = s;
+      this.d.onStatus(s);
+    }
+  }
+}
