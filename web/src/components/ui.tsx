@@ -35,3 +35,27 @@ export function Spinner({ label }: { label: string }) {
     </div>
   );
 }
+
+/**
+ * Small tooltip shown on hover and keyboard focus. Wraps one clickable.
+ * side: where it opens (use "bottom" near the top of the panel); align: keep it inside the panel at the edges.
+ */
+export function Tip({ label, side = "top", align = "center", className = "", children }: {
+  label: string;
+  side?: "top" | "bottom";
+  align?: "start" | "center" | "end";
+  className?: string;
+  children: ReactNode;
+}) {
+  const pos = side === "top" ? "bottom-full mb-1.5" : "top-full mt-1.5";
+  const al = align === "center" ? "left-1/2 -translate-x-1/2" : align === "start" ? "left-0" : "right-0";
+  return (
+    <span className={`group/tip relative inline-flex ${className}`}>
+      {children}
+      <span role="tooltip"
+        className={`pointer-events-none absolute z-50 ${pos} ${al} whitespace-nowrap rounded bg-black/90 px-2 py-1 text-[11px] font-normal leading-tight text-text opacity-0 shadow-lg transition-opacity delay-0 group-hover/tip:opacity-100 group-hover/tip:delay-300 group-focus-within/tip:opacity-100 motion-reduce:transition-none`}>
+        {label}
+      </span>
+    </span>
+  );
+}

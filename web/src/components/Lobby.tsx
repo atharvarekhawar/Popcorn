@@ -5,7 +5,7 @@ import { onExtMessage, send } from "../lib/bridge";
 import { db, isPermissionDenied, serverNow } from "../lib/firebase";
 import { createParty, joinParty, type Who } from "../lib/rooms";
 import { localPosition } from "../lib/sync";
-import { Button, Notice, Screen, Spinner } from "./ui";
+import { Button, Notice, Screen, Spinner, Tip } from "./ui";
 
 const SERVICE_NAMES: Record<ServiceId, string> = { youtube: "YouTube", netflix: "Netflix", prime: "Prime Video", unknown: "this site" };
 
@@ -103,7 +103,9 @@ export default function Lobby(props: {
         <span className="text-2xl" aria-hidden="true">{profile.avatar}</span>
         <div className="min-w-0 flex-1">
           <div className="truncate font-medium">{profile.name}</div>
-          <button className="text-xs text-muted underline-offset-2 hover:text-text hover:underline" onClick={props.onEditProfile}>Edit profile</button>
+          <Tip label="Change your name, avatar or access code" side="bottom" align="start">
+            <button className="text-xs text-muted underline-offset-2 hover:text-text hover:underline" onClick={props.onEditProfile}>Edit profile</button>
+          </Tip>
         </div>
       </div>
 
@@ -112,9 +114,11 @@ export default function Lobby(props: {
       {invite && error && <Button onClick={() => join(invite)}>Try joining again</Button>}
 
       <div className="space-y-2">
-        <Button variant="primary" className="w-full py-2.5" disabled={!canCreate || busy !== null} onClick={create}>
-          {busy === "create" ? "Starting…" : "Start a party"}
-        </Button>
+        <Tip label="Create a party for this video and get an invite link" side="bottom" className="flex w-full">
+          <Button variant="primary" className="w-full py-2.5" disabled={!canCreate || busy !== null} onClick={create}>
+            {busy === "create" ? "Starting…" : "Start a party"}
+          </Button>
+        </Tip>
         {!profile.accessCode ? (
           <p className="text-xs text-muted">Starting a party needs the access code. Add it in <button className="underline" onClick={props.onEditProfile}>your profile</button>. To join a friend, open their invite link.</p>
         ) : !player?.attached || !player.videoId ? (

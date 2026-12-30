@@ -1,14 +1,16 @@
 // In a party: invite + leave, sync status, who's here, control mode, then chat with reactions.
-import { useState } from "react";
+import { useCallback, useState } from "react";
 import { inviteLink } from "../../../shared/protocol";
 import { useChat } from "../hooks/useChat";
 import type { useParty } from "../hooks/useParty";
-import type { Who } from "../lib/rooms";
+import { db } from "../lib/firebase";
+import { setInCall, type Who } from "../lib/rooms";
+import CallPanel from "./call/CallPanel";
 import type { SyncStatus } from "../lib/sync";
 import Chat from "./Chat";
 import FloatingReactions from "./FloatingReactions";
 import ReactionBar from "./ReactionBar";
-import { Button } from "./ui";
+import { Button, Tip } from "./ui";
 
 type Party = ReturnType<typeof useParty>;
 
@@ -16,6 +18,7 @@ export default function PartyView({ party, roomCode, who, collapsed }: { party: 
   const { meta, members, status, isHost, canControl } = party;
   const chat = useChat(roomCode, who, collapsed);
   const [copied, setCopied] = useState<"ok" | "fail" | null>(null);
+  const onInCall = useCallback((v: boolean) => void setInCall(db!, roomCode, who.uid, v).catch(() => {}), [roomCode, who.uid]);
   if (!meta) return null;
   const link = inviteLink(meta.pageUrl, roomCode);
   const typing = new Set(chat.othersTyping);
@@ -35,8 +38,12 @@ export default function PartyView({ party, roomCode, who, collapsed }: { party: 
     <div className="flex min-h-0 flex-1 flex-col">
       <div className="space-y-2 border-b border-white/5 p-3">
         <div className="flex gap-2">
-          <Button variant="primary" className="flex-1 py-1.5" onClick={copy}>{copied === "ok" ? "Link copied ✓" : "Copy invite link"}</Button>
-          <Button variant="danger" className="py-1.5" onClick={party.leave}>Leave</Button>
+          <Tip label="Copy a link friends can open to join this party" side="bottom" align="start" className="flex flex-1">
+            <Button variant="primary" className="flex-1 py-1.5" onClick={copy}>{copied === "ok" ? "Link copied ✓" : "Copy invite link"}</Button>
+          </Tip>
+          <Tip label="Leave the party" side="bottom" align="end">
+            <Button variant="danger" className="py-1.5" onClick={party.leave}>Leave</Button>
+          </Tip>
         </div>
         {copied === "fail" && (
           <input readOnly value={link} onFocus={(e) => e.currentTarget.select()} aria-label="Invite link (copy it)"
@@ -53,6 +60,7 @@ export default function PartyView({ party, roomCode, who, collapsed }: { party: 
               <span className="max-w-24 truncate">{m.name}{m.uid === who.uid ? " (you)" : ""}</span>
               {m.uid === meta.hostUid && <span className="text-[10px] font-semibold text-accent">HOST</span>}
               {m.buffering && <span className="text-[10px] text-amber-300">loading</span>}
+              {m.inCall && <span className="text-[10px]" title="In the call" aria-label="in the call">🎥</span>}
               {typing.has(m.uid) && <span className="text-muted" aria-label="typing">…</span>}
             </li>
           ))}
@@ -60,17 +68,21 @@ export default function PartyView({ party, roomCode, who, collapsed }: { party: 
 
         <div className="flex items-center gap-2 text-[11px] text-muted">
           <span>Controls:</span>
-          <div className="flex overflow-hidden rounded-md bg-raised" role="radiogroup" aria-label="Who can play, pause and seek">
+          <div className="flex rounded-md bg-raised" role="radiogroup" aria-label="Who can play, pause and seek">
             {(["anyone", "host"] as const).map((m) => (
-              <button key={m} role="radio" aria-checked={meta.controlMode === m} disabled={!isHost} onClick={() => party.setMode(m)}
-                title={isHost ? undefined : "Only the host can change this"}
-                className={`px-2 py-0.5 ${meta.controlMode === m ? "bg-accent/30 text-text" : ""} ${isHost ? "hover:text-text" : "cursor-default"}`}>
-                {m === "anyone" ? "Anyone" : "Only host"}
-              </button>
+              <Tip key={m} side="bottom" align={m === "anyone" ? "start" : "end"}
+                label={!isHost ? "Only the host can change this" : m === "anyone" ? "Everyone can play, pause and seek" : "Only you (the host) can play, pause and seek"}>
+                <button role="radio" aria-checked={meta.controlMode === m} disabled={!isHost} onClick={() => party.setMode(m)}
+                  className={`px-2 py-0.5 ${m === "anyone" ? "rounded-l-md" : "rounded-r-md"} ${meta.controlMode === m ? "bg-accent/30 text-text" : ""} ${isHost ? "hover:text-text" : ""}`}>
+                  {m === "anyone" ? "Anyone" : "Only host"}
+                </button>
+              </Tip>
             ))}
           </div>
         </div>
       </div>
+
+      <CallPanel dailyUrl={meta.dailyUrl} me={who} members={members} onInCall={onInCall} />
 
       <Chat
         messages={chat.messages}
@@ -98,7 +110,10 @@ function StatusBanner({ status, onResync, partyUrl, canControl }: { status: Sync
     case "video-mismatch":
       return (
         <p role="status" className={warn}>
-          You're on a different video than the party. <a className="font-semibold underline" href={partyUrl} target="_top">Go to the party's video</a>
+          You're on a different video than the party.{" "}
+          <Tip label="Open the video the party is watching">
+            <a className="font-semibold underline" href={partyUrl} target="_top">Go to the party's video</a>
+          </Tip>
         </p>
       );
     case "ad":
@@ -108,7 +123,10 @@ function StatusBanner({ status, onResync, partyUrl, canControl }: { status: Sync
     case "autoplay-blocked":
       return (
         <p role="status" className={warn}>
-          Your browser blocked autoplay. <button className="ml-1 rounded bg-accent px-2 py-0.5 font-semibold text-white" onClick={onResync}>Click to sync</button>
+          Your browser blocked autoplay.{" "}
+          <Tip label="Start playing in sync with the party">
+            <button className="ml-1 rounded bg-accent px-2 py-0.5 font-semibold text-white" onClick={onResync}>Click to sync</button>
+          </Tip>
         </p>
       );
     case "not-allowed":

@@ -9,14 +9,15 @@ import Onboarding from "./components/Onboarding";
 import Lobby from "./components/Lobby";
 import PartyView from "./components/PartyView";
 import PlayerDebug from "./components/PlayerDebug";
-import SpikeCall from "./components/SpikeCall";
-import { Notice, Screen, Spinner } from "./components/ui";
+import CallPanel from "./components/call/CallPanel";
+import { Notice, Screen, Spinner, Tip } from "./components/ui";
 
 const params = new URLSearchParams(location.search);
 const isCallWindow = params.get("mode") === "call";
-const initialDaily = params.get("daily") ?? "";
+const callWindowUrl = params.get("daily") ?? "";
+const DAILY_URL_RE = /^https:\/\/[a-z0-9-]+\.daily\.co\/[A-Za-z0-9_-]+$/;
 
-type Tab = "party" | "player" | "call";
+type Tab = "party" | "player";
 
 export default function App() {
   const ext = useExtension();
@@ -24,7 +25,7 @@ export default function App() {
   const [roomCode, setRoomCode] = useState<string | null>(null);
   const [dismissedInvite, setDismissedInvite] = useState<string | null>(null);
   const [editingProfile, setEditingProfile] = useState(false);
-  const [tab, setTab] = useState<Tab>(isCallWindow ? "call" : "party");
+  const [tab, setTab] = useState<Tab>("party");
 
   const onJoined = useCallback((code: string) => {
     setRoomCode(code);
@@ -45,7 +46,16 @@ export default function App() {
 
   let main: React.ReactNode;
   if (isCallWindow) {
-    main = null;
+    // Fallback window: just the call (chat and sync stay in the sidebar).
+    main = !DAILY_URL_RE.test(callWindowUrl) ? (
+      <Screen><Notice tone="error">This call link is invalid.</Notice></Screen>
+    ) : !ext.profileLoaded ? (
+      <Spinner label="Loading…" />
+    ) : (
+      <div className="flex-1 overflow-y-auto">
+        <CallPanel dailyUrl={callWindowUrl} me={{ uid: auth.user?.uid ?? "window", name: profile?.name ?? "Guest", avatar: profile?.avatar ?? "🍿" }} autoJoin />
+      </div>
+    );
   } else if (isFramed && !EXT_ORIGIN) {
     main = <Screen><Notice tone="error">VITE_EXTENSION_ID is missing from .env.local. Run <code>npm run ext:key</code>.</Notice></Screen>;
   } else if (!firebaseConfigured) {
@@ -90,20 +100,21 @@ export default function App() {
           <span className="rounded bg-danger/20 px-1.5 py-0.5 text-[11px] text-red-200" title="The page's script isn't connected; reconnecting">reconnecting…</span>
         )}
         {!isCallWindow && isFramed && (
-          <button
-            className="ml-auto rounded-md px-2 py-1 text-muted hover:bg-raised hover:text-text"
-            aria-label="Collapse sidebar"
-            title="Collapse"
-            onClick={() => send({ type: "set-collapsed", collapsed: true })}
-          >
-            ✕
-          </button>
+          <Tip label="Collapse the sidebar (the party keeps running)" side="bottom" align="end" className="ml-auto">
+            <button
+              className="rounded-md px-2 py-1 text-muted hover:bg-raised hover:text-text"
+              aria-label="Collapse sidebar"
+              onClick={() => send({ type: "set-collapsed", collapsed: true })}
+            >
+              ✕
+            </button>
+          </Tip>
         )}
       </header>
 
       {!isCallWindow && (
         <nav className="flex gap-1 border-b border-white/5 px-3 pt-2" role="tablist">
-          {(["party", "player", "call"] as const).map((t) => (
+          {(["party", "player"] as const).map((t) => (
             <button
               key={t}
               role="tab"
@@ -111,7 +122,7 @@ export default function App() {
               onClick={() => setTab(t)}
               className={`rounded-t-md px-3 py-1.5 text-xs ${tab === t ? "bg-raised text-text" : "text-muted hover:text-text"}`}
             >
-              {t === "party" ? "Party" : t === "player" ? "Player (dev)" : "Call test"}
+              {t === "party" ? "Party" : "Player (dev)"}
             </button>
           ))}
         </nav>
@@ -119,12 +130,11 @@ export default function App() {
 
       {/* Keep all tabs mounted so switching doesn't drop a call, the party, or the event log. */}
       <div className={tab === "party" ? "flex min-h-0 flex-1 flex-col overflow-hidden" : "hidden"}>{main}</div>
-      <div className={tab === "player" ? "flex min-h-0 flex-1 flex-col" : "hidden"}>
-        <PlayerDebug />
-      </div>
-      <div className={tab === "call" ? "flex min-h-0 flex-1 flex-col" : "hidden"}>
-        <SpikeCall initialUrl={initialDaily} isCallWindow={isCallWindow} canPopOut={isFramed && !isCallWindow && !!ext.hello} />
-      </div>
+      {!isCallWindow && (
+        <div className={tab === "player" ? "flex min-h-0 flex-1 flex-col" : "hidden"}>
+          <PlayerDebug />
+        </div>
+      )}
     </div>
   );
 }

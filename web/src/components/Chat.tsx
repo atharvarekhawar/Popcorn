@@ -4,6 +4,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { MAX_TEXT, type ChatMessage } from "../lib/chat";
 import { clockTime } from "../lib/format";
 import EmojiPopover from "./EmojiPopover";
+import { Tip } from "./ui";
 
 const GROUP_GAP_MS = 5 * 60 * 1000;
 
@@ -110,21 +111,20 @@ export default function Chat(props: {
 
       {/* WhatsApp-style: an arrow whenever you're scrolled up, with a count of new messages. */}
       {scrolledUp && (
+        <Tip label="Scroll to bottom" align="end" className="absolute bottom-2 right-3 z-20">
         <button
           onClick={jump}
           aria-label={newCount > 0 ? `Jump to latest, ${newCount} new` : "Jump to latest message"}
-          className="group absolute bottom-2 right-3 z-20 grid h-8 w-8 place-items-center rounded-full bg-raised text-text shadow-lg ring-1 ring-white/10 hover:brightness-125"
+          className="relative grid h-8 w-8 place-items-center rounded-full bg-raised text-text shadow-lg ring-1 ring-white/10 hover:brightness-125"
         >
           <span aria-hidden="true">↓</span>
-          <span role="tooltip" className="pointer-events-none absolute bottom-full right-0 mb-1.5 whitespace-nowrap rounded bg-black/85 px-2 py-1 text-[11px] text-text opacity-0 transition-opacity group-hover:opacity-100 group-focus-visible:opacity-100 motion-reduce:transition-none">
-            Scroll to bottom
-          </span>
           {newCount > 0 && (
             <span className="absolute -top-1.5 -left-1.5 grid h-[18px] min-w-[18px] place-items-center rounded-full bg-accent px-1 text-[10px] font-bold text-white">
               {newCount > 99 ? "99+" : newCount}
             </span>
           )}
         </button>
+        </Tip>
       )}
       </div>
 
@@ -193,9 +193,11 @@ function Composer({ onSend, onKeystroke }: { onSend: (text: string) => Promise<v
     <div className="relative border-t border-white/5 px-2 pb-2 pt-1.5">
       {error && <p role="alert" className="mb-1 text-[11px] text-danger">{error}</p>}
       <div className="flex items-center gap-2 rounded-lg bg-raised px-2 py-1.5 focus-within:ring-1 focus-within:ring-accent">
-        <button onClick={() => setPicker((p) => !p)} aria-label="Insert emoji" aria-expanded={picker} title="Emoji" className="rounded p-0.5 text-lg leading-none text-muted hover:text-text">
-          😊
-        </button>
+        <Tip label="Emoji" align="start">
+          <button onClick={() => setPicker((p) => !p)} aria-label="Insert emoji" aria-expanded={picker} className="rounded p-0.5 text-lg leading-none text-muted hover:text-text">
+            😊
+          </button>
+        </Tip>
         <span className="h-5 w-px shrink-0 bg-white/15" aria-hidden="true" />
         <textarea
           ref={input}
@@ -216,10 +218,12 @@ function Composer({ onSend, onKeystroke }: { onSend: (text: string) => Promise<v
             }
           }}
         />
-        <button onClick={submit} disabled={!text.trim()} aria-label="Send message"
-          className="rounded-md bg-accent px-2.5 py-1 text-xs font-semibold text-white disabled:opacity-40">
-          Send
-        </button>
+        <Tip label="Send message (Enter)" align="end">
+          <button onClick={submit} disabled={!text.trim()} aria-label="Send message"
+            className="rounded-md bg-accent px-2.5 py-1 text-xs font-semibold text-white disabled:opacity-40">
+            Send
+          </button>
+        </Tip>
       </div>
       {text.length > MAX_TEXT - 100 && <p className="mt-1 text-right text-[11px] text-muted">{text.length}/{MAX_TEXT}</p>}
       {picker && <EmojiPopover label="Insert an emoji" onClose={() => setPicker(false)} onPick={insertEmoji} />}

@@ -7,8 +7,8 @@ Progress tracker for the build plan in [plan.md](plan.md) (section 11). Each mil
 | 0   | Spike: nested iframe + Daily camera/mic         | ✅ Done (Netflix call not yet tested)     |
 | 1   | YouTube adapter and messaging                   | ✅ Done                                   |
 | 2   | Firebase auth, rooms, invite link, sync         | ✅ Done                                   |
-| 3   | Chat, presence, typing, reactions               | 🧪 Built, ready to test                   |
-| 4   | Video call                                      | ⬜ Not started                            |
+| 3   | Chat, presence, typing, reactions               | ✅ Done                                   |
+| 4   | Video call                                      | 🧪 Built, ready to test                   |
 | 5   | Netflix adapter                                 | ⬜ Not started                            |
 | 6   | Prime Video adapter                             | ⬜ Not started                            |
 | 7   | Extras: Sync me, ready check, break, auto-lower | ⬜ Not started                            |
@@ -65,7 +65,7 @@ Progress tracker for the build plan in [plan.md](plan.md) (section 11). Each mil
 
 **Tested (two Chrome profiles):** start, invite, join; play/pause/seek both ways (page controls and dev buttons); only-host mode; refresh; host changes video; host leaves (handover); new party right after leaving.
 
-## 3. Chat, presence, typing, reactions 🧪
+## 3. Chat, presence, typing, reactions ✅
 
 **Built**
 - Room clean-up: the last person to leave deletes the room (meta, state, chat); reusing a slot sweeps its old empty room. Rule: a room can only be deleted whole, and only when nobody is in it.
@@ -73,19 +73,27 @@ Progress tracker for the build plan in [plan.md](plan.md) (section 11). Each mil
 - Grouped messages (same person within 5 min), 14px text, 12px timestamps; system lines for joined/left and playback ("Asha paused at 12:04", "played from", "jumped to", "switched to a new video"), posted only after the change is accepted.
 - Smart auto-scroll with a "N new messages ↓" button; failed sends are put back in the box.
 - Typing indicator (writes only on start/stop, clears after 4 s or on disconnect); typing dots on member chips.
-- Reactions: quick row (😂 ❤️ 😮 😢 👏 🔥) plus a full WhatsApp-style picker (emoji-picker-react: search, categories, recents, skin tones; native emoji, no network, loaded on first open). Same picker in the message box. Reactions float up for everyone (fade only with reduced motion); max 16 chars, enforced by rules.
+- Reactions: quick row of 6 (😂 ❤️ 😮 😢 👏 🔥). Full WhatsApp-style picker (emoji-picker-react: search, categories, recents, skin tones; native emoji, no network, loaded on first open) in the message box. Reactions float up for everyone (fade only with reduced motion); max 16 chars, enforced by rules.
 - Unread badge on the collapsed 🍿 tab.
 - Compact party header: invite/leave, sync status, member chips, control-mode toggle.
 
-**To test:** send messages both ways; grouping and timestamps; scroll up while the other sends; typing indicator; quick and picker reactions; emoji in messages; collapse the panel and receive messages (badge); playback system lines; last person leaves → room gone from the database.
+**Polish after testing:** WhatsApp-style ↓ jump button whenever scrolled up (with new-message count and "Scroll to bottom" tooltip); slimmer reaction bar; typing line overlaid so it takes no space; centred composer with a divider after the emoji button; hand cursor on all clickables.
 
-## 4. Video call
+**Tested (two Chrome profiles):** chat both ways, grouping, scroll/jump button, typing indicator, reactions, emoji in messages, unread badge, playback system lines, room deleted when the last person leaves.
 
-- Replace the call spike with the real call using the party's `meta.dailyUrl` (`@daily-co/daily-react`).
-- Camera/mic start only on "Join call"; 2x2 grid, mirrored self view, speaking outline, initials when camera off.
-- Mute and camera toggles; `inCall` in presence.
-- Each remote voice on its own `<audio>`: "Friends" volume slider plus per-person sliders, saved locally.
-- Permission-denied state with how to fix; keep the popup-window fallback.
+## 4. Video call 🧪
+
+**Built**
+- Real call in the party screen with `@daily-co/daily-react`, using the party's `meta.dailyUrl`. The call object is created only on "Start call"/"Join call" (camera and mic start then, never at load).
+- Before joining: who's already in the call ("🦊 Asha is in the call"); 🎥 on member chips (`inCall` presence, self-healing after reconnects).
+- 2x2 grid: mirrored self view, speaking outline from audio levels (ignores quiet noise, no flicker), avatar/initials when the camera is off, muted badge.
+- WhatsApp-style round controls: mic, camera (light circle when off), red leave; hide-video toggle (compact avatar row); devices menu (camera, mic, speaker).
+- Volume: "Friends" slider for all voices plus a per-person slider on each tile; each remote voice on its own `<audio>`; saved locally, keyed by party uid. Never changes the movie volume.
+- States: camera/mic blocked (how to fix), device in use, call errors, audio autoplay blocked ("Click to hear your friends").
+- Fallback: open the call in a separate window (↗ button); the window joins automatically with your profile.
+- Removed the "Call test" spike tab.
+
+**To test:** start/join the call from both profiles; mute/camera toggles seen by the other; speaking outline; hide video; device menu; Friends and per-person volume; leave and rejoin; block camera in site settings and check the message; ↗ window fallback.
 
 ## 5. Netflix adapter
 

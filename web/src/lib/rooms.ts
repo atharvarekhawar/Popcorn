@@ -155,6 +155,10 @@ export function postSystem(db: Database, roomCode: string, who: Who, text: strin
   });
 }
 
+export function setInCall(db: Database, roomCode: string, uid: string, inCall: boolean) {
+  return set(ref(db, `rooms/${roomCode}/members/${uid}/inCall`), inCall);
+}
+
 export function setBuffering(db: Database, roomCode: string, uid: string, buffering: boolean) {
   return set(ref(db, `rooms/${roomCode}/members/${uid}/buffering`), buffering);
 }
