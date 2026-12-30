@@ -9,7 +9,30 @@ import { MAX_MEMBERS, SLOT_CLAIM_GRACE_MS, type ControlMode, type Member, type R
 
 export type CreateResult =
   | { ok: true; roomCode: string; meta: RoomMeta }
-  | { ok: false; error: "bad-code" | "all-busy" };
+  | { ok: false; error: "bad-code" }
+  | { ok: false; error: "all-busy"; parties: BusyParty[] };
+
+/** A party holding a slot, so the "busy" message can say who is in it and offer to join. */
+export interface BusyParty {
+  roomCode: string;
+  service: RoomMeta["service"] | null;
+  names: string[];
+  includesMe: boolean;
+}
+
+async function describeParty(db: Database, roomCode: string, myUid: string): Promise<BusyParty> {
+  const [meta, members] = await Promise.all([
+    get(ref(db, `rooms/${roomCode}/meta`)).catch(() => null),
+    get(ref(db, `rooms/${roomCode}/members`)).catch(() => null),
+  ]);
+  const m = (members?.val() ?? {}) as Record<string, Member>;
+  return {
+    roomCode,
+    service: (meta?.val() as RoomMeta | null)?.service ?? null,
+    names: Object.values(m).map((x) => x.name),
+    includesMe: !!m[myUid],
+  };
+}
 
 export type JoinResult =
   | { ok: true; meta: RoomMeta }
@@ -81,7 +104,10 @@ export async function createParty(
       break;
     }
   }
-  if (!claimed) return { ok: false, error: "all-busy" };
+  if (!claimed) {
+    const parties = await Promise.all(Object.keys(rooms).sort().flatMap((id) => (slots[id] ? [describeParty(db, slots[id].roomCode, who.uid)] : [])));
+    return { ok: false, error: "all-busy", parties };
+  }
   // The slot's previous room is over (it was empty): sweep it away.
   const previous = slots[claimed]?.roomCode;
   if (previous && previous !== roomCode) await deleteRoomIfEmpty(db, previous);

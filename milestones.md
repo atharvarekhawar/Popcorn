@@ -8,9 +8,9 @@ Progress tracker for the build plan in [plan.md](plan.md) (section 11). Each mil
 | 1   | YouTube adapter and messaging                   | ✅ Done                                   |
 | 2   | Firebase auth, rooms, invite link, sync         | ✅ Done                                   |
 | 3   | Chat, presence, typing, reactions               | ✅ Done                                   |
-| 4   | Video call                                      | 🧪 Built, ready to test                   |
-| 5   | Netflix adapter                                 | ⬜ Not started                            |
-| 6   | Prime Video adapter                             | ⬜ Not started                            |
+| 4   | Video call                                      | ✅ Done                                   |
+| 5   | Netflix adapter                                 | ✅ Done                                   |
+| 6   | Prime Video adapter                             | ✅ Done                                   |
 | 7   | Extras: Sync me, ready check, break, auto-lower | ⬜ Not started                            |
 | 8   | UI polish and error states                      | ⬜ Not started                            |
 | 9   | Deploy and package                              | ⬜ Not started                            |
@@ -81,7 +81,7 @@ Progress tracker for the build plan in [plan.md](plan.md) (section 11). Each mil
 
 **Tested (two Chrome profiles):** chat both ways, grouping, scroll/jump button, typing indicator, reactions, emoji in messages, unread badge, playback system lines, room deleted when the last person leaves.
 
-## 4. Video call 🧪
+## 4. Video call ✅
 
 **Built**
 - Real call in the party screen with `@daily-co/daily-react`, using the party's `meta.dailyUrl`. The call object is created only on "Start call"/"Join call" (camera and mic start then, never at load).
@@ -90,24 +90,33 @@ Progress tracker for the build plan in [plan.md](plan.md) (section 11). Each mil
 - WhatsApp-style round controls: mic, camera (light circle when off), red leave; hide-video toggle (compact avatar row); devices menu (camera, mic, speaker).
 - Volume: "Friends" slider for all voices plus a per-person slider on each tile; each remote voice on its own `<audio>`; saved locally, keyed by party uid. Never changes the movie volume.
 - States: camera/mic blocked (how to fix), device in use, call errors, audio autoplay blocked ("Click to hear your friends").
-- Fallback: open the call in a separate window (↗ button); the window joins automatically with your profile.
 - Removed the "Call test" spike tab.
 
-**To test:** start/join the call from both profiles; mute/camera toggles seen by the other; speaking outline; hide video; device menu; Friends and per-person volume; leave and rejoin; block camera in site settings and check the message; ↗ window fallback.
+**Tested:** start/join the call from both profiles; mute/camera toggles seen by the other; speaking outline; hide video; device menu; Friends and per-person volume; leave and rejoin; block camera in site settings and check the message.
 
-## 5. Netflix adapter
+## 5. Netflix adapter ✅
 
-- Main-world bridge to `netflix.appContext.state.playerApp.getAPI().videoPlayer` (times in ms; never set `video.currentTime`).
-- Guard the undocumented API and show a clear error if missing.
-- Page layout rules so the panel doesn't cover the video; next-episode handling; check the call in the panel.
+**Built** (together with Milestone 6)
+- Shared `VideoElementAdapter` base (finding the video, events, derived buffering, ad/video-change checks); YouTube rebuilt on it with unchanged behaviour.
+- `netflix-main.ts` (page's MAIN world): bridge to `netflix.appContext.state.playerApp.getAPI().videoPlayer`, picks the `watch-…` session, play/pause/seek(ms)/volume, state pushed every 0.5 s only while the sidebar is open. Never sets `video.currentTime`.
+- `adapters/netflix.ts`: events from the `<video>`, positions from the API while fresh (ms → s), all controls through the bridge (play/pause fall back to the element if the API is missing), title ID from `/watch/ID` (next episode = new ID), best-guess ad selectors.
+- Clear error after 5 s if the API can't be reached ("Netflix may have changed something").
 
-## 6. Prime Video adapter
+**Verified on the live site:** API reachable (no red notice); play/pause/seek both ways between two profiles; no M7375 error on seek; next episode moves the party; ad-tier ads detected; sidebar doesn't cover the player; call works in the panel.
 
-- Pick the visible main-title `<video>` (ignore trailers/previews); re-check when the player opens/closes.
-- Read the title ID from the page; ask guests to press play if the player isn't open.
-- Find a reliable time offset between `currentTime` and the on-screen time; test with two accounts.
-- Detect in-stream ads, pause syncing for that viewer, resync after.
-- Clear message when a guest can't play the title (catalogue differences).
+## 6. Prime Video adapter ✅
+
+**Built**
+- `adapters/prime.ts`: main-title `<video>` = largest visible video inside the player container (trailers/previews ignored), re-checked every second; "press play to open the player" notice when closed.
+- Video ID = title ID (URL `/detail/ID`, `/dp/ID`, `gti=`, page `data-asin`, or a title hash) + episode from the player subtitle ("Season 1, Ep. 3" → `s1e3`), because the URL often doesn't change.
+- Time offset: on-screen time indicator sampled at 4 Hz, median of recent `currentTime − shown time`; positions and seeks corrected by it, so viewers with different stream clocks still line up. Reset on a new stream.
+- Ads detected from the player's ad timer/indicator; sync pauses for that viewer and resyncs after.
+- Catalogue note in the notice (title may not be available in your country/plan).
+- Parsing helpers unit-tested (`tests/adapters.test.ts`).
+- Player (dev) tab shows an adapter diagnostics line (`root/videos/ct/offset/shown`).
+- "Rooms busy" now names who holds each party slot, with a Join button (or "that's you, in another tab").
+
+**Verified on the live site:** right video picked (not the trailer); Player (dev) clock matches Prime's on-screen time; play/pause/seek both ways; next episode; ads; sidebar layout.
 
 ## 7. Extras
 
@@ -134,7 +143,8 @@ Progress tracker for the build plan in [plan.md](plan.md) (section 11). Each mil
 
 ## Open items
 
-- Sidebar overlaps part of the YouTube page: page resize rules need fixing (YouTube soon; Netflix/Prime in 5/6; fullscreen in 8).
+- Sidebar overlaps part of the page: resize rules need checking on YouTube, Netflix and Prime (fullscreen in 8).
+- URL change check now runs only while the sidebar is open (was always on supported pages).
 - Test the Daily call in the panel on Netflix (Milestone 0 leftover; required by Milestone 5).
 - Firebase CLI is pinned to v15 because v16 needs Java 25 (this machine has Java 21).
 - The 4-person limit is a soft check: the rules can't count members.

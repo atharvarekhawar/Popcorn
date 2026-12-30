@@ -2,6 +2,7 @@
 import { useCallback, useState } from "react";
 import { inviteLink } from "../../../shared/protocol";
 import { useChat } from "../hooks/useChat";
+import { usePlayerProblem } from "../hooks/usePlayerProblem";
 import type { useParty } from "../hooks/useParty";
 import { db } from "../lib/firebase";
 import { setInCall, type Who } from "../lib/rooms";
@@ -17,6 +18,7 @@ type Party = ReturnType<typeof useParty>;
 export default function PartyView({ party, roomCode, who, collapsed }: { party: Party; roomCode: string; who: Who; collapsed: boolean }) {
   const { meta, members, status, isHost, canControl } = party;
   const chat = useChat(roomCode, who, collapsed);
+  const problem = usePlayerProblem();
   const [copied, setCopied] = useState<"ok" | "fail" | null>(null);
   const onInCall = useCallback((v: boolean) => void setInCall(db!, roomCode, who.uid, v).catch(() => {}), [roomCode, who.uid]);
   if (!meta) return null;
@@ -50,7 +52,13 @@ export default function PartyView({ party, roomCode, who, collapsed }: { party: 
             className="w-full rounded-md bg-raised px-2 py-1.5 text-xs" />
         )}
 
-        <StatusBanner status={status} onResync={party.resync} partyUrl={link} canControl={canControl} />
+        {problem ? (
+          <p role="alert" className={`rounded-md px-2.5 py-1.5 text-xs ${problem.code === "api-missing" ? "bg-danger/15 text-red-200" : "bg-amber-500/15 text-amber-200"}`}>
+            {problem.text}
+          </p>
+        ) : (
+          <StatusBanner status={status} onResync={party.resync} partyUrl={link} canControl={canControl} />
+        )}
 
         <ul className="flex flex-wrap gap-1.5" aria-label={`In this party: ${members.length} of 4`}>
           {members.map((m) => (

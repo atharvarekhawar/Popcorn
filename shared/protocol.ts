@@ -32,6 +32,7 @@ export interface PlayerState {
   ad: boolean; // an ad is showing: don't broadcast or apply sync
   volume: number; // 0..1, local only, never synced
   at: number; // Date.now() when sampled
+  debug?: string; // adapter diagnostics, shown in the Player (dev) tab only
 }
 
 export type PlayerCommand =
@@ -128,7 +129,8 @@ export function isPlayerState(v: unknown): v is PlayerState {
     isBool(v.buffering) &&
     isBool(v.ad) &&
     isNum(v.volume, 0, 1) &&
-    isNum(v.at, 0, Number.MAX_SAFE_INTEGER)
+    isNum(v.at, 0, Number.MAX_SAFE_INTEGER) &&
+    (v.debug === undefined || isStr(v.debug, 400))
   );
 }
 

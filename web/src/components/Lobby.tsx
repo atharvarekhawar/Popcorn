@@ -2,8 +2,9 @@
 import { useEffect, useRef, useState } from "react";
 import type { PlayerState, Profile, ServiceId } from "../../../shared/protocol";
 import { onExtMessage, send } from "../lib/bridge";
+import { usePlayerProblem } from "../hooks/usePlayerProblem";
 import { db, isPermissionDenied, serverNow } from "../lib/firebase";
-import { createParty, joinParty, type Who } from "../lib/rooms";
+import { createParty, joinParty, type BusyParty, type Who } from "../lib/rooms";
 import { localPosition } from "../lib/sync";
 import { Button, Notice, Screen, Spinner, Tip } from "./ui";
 
@@ -11,7 +12,6 @@ const SERVICE_NAMES: Record<ServiceId, string> = { youtube: "YouTube", netflix: 
 
 const ERRORS: Record<string, string> = {
   "bad-code": "That access code isn't recognised. Check it in your profile.",
-  "all-busy": "All party rooms are busy right now. If a party just ended, try again in a minute.",
   "not-found": "This party has ended, or the link is wrong. Ask for a new invite.",
   full: "This party is full (4 people max).",
 };
@@ -29,7 +29,9 @@ export default function Lobby(props: {
   const [player, setPlayer] = useState<PlayerState | null>(null);
   const [busy, setBusy] = useState<"create" | "join" | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [busyParties, setBusyParties] = useState<BusyParty[]>([]);
   const triedInvite = useRef<string | null>(null);
+  const problem = usePlayerProblem();
 
   useEffect(() => {
     const off = onExtMessage((m) => {
@@ -42,6 +44,7 @@ export default function Lobby(props: {
   const join = async (code: string) => {
     setBusy("join");
     setError(null);
+    setBusyParties([]);
     try {
       let r;
       try {
@@ -76,6 +79,7 @@ export default function Lobby(props: {
     if (!player || service === "unknown") return;
     setBusy("create");
     setError(null);
+    setBusyParties([]);
     try {
       const r = await createParty(db!, {
         who,
@@ -87,7 +91,10 @@ export default function Lobby(props: {
         serverNow,
       });
       if (r.ok) onJoined(r.roomCode);
-      else setError(ERRORS[r.error]);
+      else if (r.error === "all-busy") {
+        setBusyParties(r.parties);
+        setError(r.parties.length > 1 ? "Every party room is in use:" : "Your party room is in use:");
+      } else setError(ERRORS[r.error]);
     } catch (e) {
       setError(`Couldn't start the party: ${String((e as Error)?.message ?? e)}`);
     } finally {
@@ -110,6 +117,31 @@ export default function Lobby(props: {
       </div>
 
       {error && <Notice tone="error">{error}</Notice>}
+      {busyParties.length > 0 && (
+        <ul className="space-y-2">
+          {busyParties.map((p) => (
+            <li key={p.roomCode} className="flex items-center gap-2 rounded-lg bg-raised p-2.5 text-sm">
+              <div className="min-w-0 flex-1">
+                <div className="truncate">
+                  {p.names.length ? p.names.join(", ") : "A party that is just starting"}
+                  {p.service ? <span className="text-muted"> · {SERVICE_NAMES[p.service]}</span> : null}
+                </div>
+                <div className="text-xs text-muted">
+                  {p.includesMe
+                    ? "That's you, in another tab. Leave it there first."
+                    : p.names.length ? "Ask them to leave, or join them." : "Try again in a few seconds."}
+                </div>
+              </div>
+              {p.names.length > 0 && !p.includesMe && (
+                <Tip label="Join this party instead" side="bottom" align="end">
+                  <Button onClick={() => join(p.roomCode)}>Join</Button>
+                </Tip>
+              )}
+            </li>
+          ))}
+        </ul>
+      )}
+      {problem && <Notice tone={problem.code === "api-missing" ? "error" : "warn"}>{problem.text}</Notice>}
 
       {invite && error && <Button onClick={() => join(invite)}>Try joining again</Button>}
 

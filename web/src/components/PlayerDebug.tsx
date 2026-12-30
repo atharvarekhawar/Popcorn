@@ -38,6 +38,7 @@ export default function PlayerDebug() {
           video id: <span className="text-text">{state?.videoId || "—"}</span>
           {state && <> · vol {Math.round(state.volume * 100)}%</>}
         </div>
+        {state?.debug && <p className="mt-2 break-all font-mono text-[10px] leading-snug text-muted">{state.debug}</p>}
         {error && <p role="alert" className="mt-2 text-xs text-danger">{error.text}</p>}
       </div>
 

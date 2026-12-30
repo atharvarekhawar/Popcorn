@@ -7,6 +7,8 @@ import {
 import { Sidebar } from "./sidebar";
 import { EchoGuard } from "./echo-guard";
 import { YouTubeAdapter } from "./adapters/youtube";
+import { NetflixAdapter } from "./adapters/netflix";
+import { PrimeAdapter } from "./adapters/prime";
 import type { PlayerAdapter } from "./adapters/types";
 
 const INVITE_PARAM = "popcorn";
@@ -26,6 +28,8 @@ let port: chrome.runtime.Port | null = null;
 let adapter: PlayerAdapter | null = null;
 let unsubAdapter: (() => void) | null = null;
 let tickTimer: number | undefined;
+let problemTimer: number | undefined;
+let urlTimer: number | undefined;
 let lastUrl = location.href;
 const echo = new EchoGuard();
 
@@ -60,20 +64,32 @@ function sendState() {
 }
 
 // ---- Player --------------------------------------------------------------------------------------
-const UNSUPPORTED: Partial<Record<ServiceId, string>> = {
-  netflix: "Netflix support arrives in Milestone 5.",
-  prime: "Prime Video support arrives in Milestone 6.",
-};
+function createAdapter(service: ServiceId): (PlayerAdapter & { start(): void }) | null {
+  switch (service) {
+    case "youtube": return new YouTubeAdapter();
+    case "netflix": return new NetflixAdapter();
+    case "prime": return new PrimeAdapter();
+    default: return null;
+  }
+}
 
 function startAdapter() {
   if (adapter) return;
   const service = detectService(location.href);
-  if (service !== "youtube") {
-    post({ ns: NS, type: "player-error", code: "no-adapter", text: UNSUPPORTED[service] ?? "Unsupported page." });
+  const a = createAdapter(service);
+  if (!a) {
+    post({ ns: NS, type: "player-error", code: "no-adapter", text: "This page isn't a supported video page." });
     return;
   }
-  adapter = new YouTubeAdapter();
-  unsubAdapter = adapter.onChange(onPlayerEvent);
+  adapter = a;
+  unsubAdapter = a.onChange(onPlayerEvent);
+  a.start();
+  // Site-specific problems (Netflix API missing, Prime player closed): re-sent every 2 s while they last;
+  // the app clears its notice once reports stop arriving.
+  problemTimer = window.setInterval(() => {
+    const p = adapter?.problem();
+    if (p) post({ ns: NS, type: "player-error", code: p.code, text: p.text });
+  }, 2000);
   // While the panel is open, stream state every second so the UI clock stays live.
   tickTimer = window.setInterval(() => {
     const s = adapter?.getState();
@@ -84,6 +100,7 @@ function startAdapter() {
 
 function stopAdapter() {
   clearInterval(tickTimer);
+  clearInterval(problemTimer);
   unsubAdapter?.();
   adapter?.destroy();
   adapter = null;
@@ -187,6 +204,7 @@ function openSidebar() {
   const start = () => {
     sidebar!.mount();
     connect();
+    urlTimer ??= window.setInterval(checkUrl, 500); // only while the sidebar is open
   };
   if (document.documentElement) start();
   else document.addEventListener("DOMContentLoaded", start, { once: true });
@@ -194,6 +212,8 @@ function openSidebar() {
 }
 
 function closeSidebar() {
+  clearInterval(urlTimer);
+  urlTimer = undefined;
   stopAdapter();
   sidebar?.unmount();
   port?.disconnect();
@@ -224,7 +244,6 @@ function checkUrl() {
   log("url changed", lastUrl);
   if (sidebar?.mounted) post(pageInfo());
 }
-setInterval(checkUrl, 500);
 window.addEventListener("popstate", checkUrl);
 
 // Auto-open when arriving from an invite link.

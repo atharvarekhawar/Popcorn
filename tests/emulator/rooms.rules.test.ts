@@ -76,7 +76,8 @@ describe("slots", () => {
     expect(r1.ok && r1.meta.slotId).toBe("party1");
     expect(r2.ok && r2.meta.slotId).toBe("party2");
     expect(r1.ok && r1.meta.dailyUrl).toBe("https://x.daily.co/party1");
-    expect(r3).toEqual({ ok: false, error: "all-busy" });
+    expect(r3).toMatchObject({ ok: false, error: "all-busy" });
+    expect((r3 as { parties: unknown[] }).parties).toHaveLength(2);
   });
   it("reuses a stale slot whose room is empty", async () => {
     await admin(`slots/${CODE}/party1`, "PUT", { roomCode: "old-room-code-00000000", lastSeen: Date.now() - 5 * 60_000 });
@@ -100,7 +101,7 @@ describe("slot release", () => {
     const r1 = await party(a.db, a.who), r2 = await party(b.db, b.who);
     if (!r1.ok || !r2.ok) throw new Error();
     const c = await user("cy");
-    expect(await party(c.db, c.who)).toEqual({ ok: false, error: "all-busy" });
+    expect(await party(c.db, c.who)).toMatchObject({ ok: false, error: "all-busy" });
     await leaveParty(a.db, r1.roomCode, a.who, { accessCode: CODE, slotId: r1.meta.slotId });
     const r3 = await party(c.db, c.who);
     expect(r3.ok && r3.meta.slotId).toBe("party1");
