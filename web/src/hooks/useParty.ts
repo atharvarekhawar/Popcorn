@@ -7,10 +7,13 @@ import { sendMessage } from "../lib/chat";
 import { formatTime } from "../lib/format";
 import { db, serverNow } from "../lib/firebase";
 import {
-  addMember, heartbeatSlot, leaveParty, maybeTakeOverHost, setBuffering, setControlMode, setVideo, writeState, type Who,
+  addMember, clearReadyCheck, endBreak, heartbeatSlot, leaveParty, maybeTakeOverHost, setBuffering, setControlMode, setReady,
+  setVideo, startCountdown, startReadyCheck, takeBreak, writeState, type Who,
 } from "../lib/rooms";
 import { DRIFT_CHECK_MS, SyncEngine, type SyncStatus } from "../lib/sync";
-import { SLOT_HEARTBEAT_MS, type ControlMode, type Member, type RoomMeta, type RoomState } from "../lib/types";
+import {
+  COUNTDOWN_MS, SLOT_HEARTBEAT_MS, type BreakEntry, type ControlMode, type Member, type ReadyCheck, type RoomMeta, type RoomState,
+} from "../lib/types";
 
 export function useParty(roomCode: string, who: Who, accessCode: string, pageUrl: string, onLeft: () => void) {
   const database = db!;
@@ -19,6 +22,8 @@ export function useParty(roomCode: string, who: Who, accessCode: string, pageUrl
   const [status, setStatus] = useState<SyncStatus>({ kind: "idle" });
   const [ended, setEnded] = useState(false);
   const [roomVideoId, setRoomVideoId] = useState("");
+  const [ready, setReadyCheck] = useState<ReadyCheck | null>(null);
+  const [breaks, setBreaks] = useState<Record<string, BreakEntry>>({});
   const engineRef = useRef<SyncEngine | null>(null);
   const metaRef = useRef<RoomMeta | null>(null);
   const playerRef = useRef<PlayerState | null>(null);
@@ -100,9 +105,13 @@ export function useParty(roomCode: string, who: Who, accessCode: string, pageUrl
       }
     });
     const offMembers = onValue(ref(database, `rooms/${roomCode}/members`), (s) => setMembers((s.val() ?? {}) as Record<string, Member>));
+    const offReady = onValue(ref(database, `rooms/${roomCode}/ready`), (s) => setReadyCheck(s.val() as ReadyCheck | null));
+    const offBreaks = onValue(ref(database, `rooms/${roomCode}/breaks`), (s) => setBreaks((s.val() ?? {}) as Record<string, BreakEntry>));
     return () => {
       offMeta();
       offMembers();
+      offReady();
+      offBreaks();
     };
   }, [database, roomCode]);
 
@@ -127,6 +136,38 @@ export function useParty(roomCode: string, who: Who, accessCode: string, pageUrl
     const names = Object.entries(members).filter(([uid, m]) => uid !== who.uid && m.buffering).map(([, m]) => m.name);
     engineRef.current?.setWaitingFor(names);
   }, [members, who.uid]);
+
+  // Breaks: everyone holds paused while any exist.
+  useEffect(() => {
+    engineRef.current?.setBreaks(Object.values(breaks).map((b) => b.name), !!breaks[who.uid]);
+  }, [breaks, who.uid]);
+
+  // Ready check. One client drives it: whoever started it, or the host if they've left.
+  const readyWriter = ready ? (members[ready.by] ? ready.by : meta?.hostUid) : undefined;
+  const iDriveReady = readyWriter === who.uid;
+  useEffect(() => {
+    if (!ready || ready.goAt || !iDriveReady) return;
+    const uids = Object.keys(members);
+    if (uids.length && uids.every((u) => ready.uids?.[u])) {
+      void startCountdown(database, roomCode, serverNow() + COUNTDOWN_MS).catch(() => {});
+    }
+  }, [database, roomCode, ready, members, iDriveReady]);
+  const playedAt = useRef<number | null>(null);
+  useEffect(() => {
+    const goAt = ready?.goAt;
+    if (!goAt || playedAt.current === goAt) return;
+    if (serverNow() - goAt > 3000) {
+      // A finished check nobody cleared (its driver left or refreshed): tidy up, don't replay.
+      if (iDriveReady) void clearReadyCheck(database, roomCode).catch(() => {});
+      return;
+    }
+    const t = window.setTimeout(() => {
+      playedAt.current = goAt;
+      engineRef.current?.countdownPlay(iDriveReady);
+      if (iDriveReady) window.setTimeout(() => void clearReadyCheck(database, roomCode).catch(() => {}), 1500);
+    }, Math.max(0, goAt - serverNow()));
+    return () => clearTimeout(t);
+  }, [database, roomCode, ready?.goAt, iDriveReady]);
 
   // Host handover if the host left.
   useEffect(() => {
@@ -153,11 +194,30 @@ export function useParty(roomCode: string, who: Who, accessCode: string, pageUrl
   const resync = useCallback(() => {
     engineRef.current?.resync();
   }, []);
+  const syncMe = useCallback(() => engineRef.current?.syncMe(), []);
+  const breakActions = useMemo(() => ({
+    take: () => void takeBreak(database, roomCode, who).catch(() => {}),
+    end: () => void endBreak(database, roomCode, who).catch(() => {}),
+  }), [database, roomCode, who]);
+  const readyActions = useMemo(() => ({
+    start: async () => {
+      try {
+        await startReadyCheck(database, roomCode, who);
+        engineRef.current?.pauseForReadyCheck();
+      } catch { /* one is already running, or we may not control */ }
+    },
+    cancel: () => void clearReadyCheck(database, roomCode).catch(() => {}),
+    mark: (v: boolean) => void setReady(database, roomCode, who.uid, v).catch(() => {}),
+  }), [database, roomCode, who]);
 
   const memberList = useMemo(
     () => Object.entries(members).map(([uid, m]) => ({ uid, ...m })).sort((a, b) => (a.joinedAt ?? 0) - (b.joinedAt ?? 0)),
     [members],
   );
 
-  return { meta, members: memberList, status, isHost, canControl, ended, leave, setMode, resync };
+  const onBreak = !!breaks[who.uid];
+  return {
+    meta, members: memberList, status, isHost, canControl, ended, leave, setMode, resync, syncMe,
+    ready, readyActions, onBreak, breakActions,
+  };
 }

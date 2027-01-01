@@ -11,7 +11,7 @@ Progress tracker for the build plan in [plan.md](plan.md) (section 11). Each mil
 | 4   | Video call                                      | ✅ Done                                   |
 | 5   | Netflix adapter                                 | ✅ Done                                   |
 | 6   | Prime Video adapter                             | ✅ Done                                   |
-| 7   | Extras: Sync me, ready check, break, auto-lower | ⬜ Not started                            |
+| 7   | Extras: Sync me, ready check, break, auto-lower | ✅ Done                                   |
 | 8   | UI polish and error states                      | ⬜ Not started                            |
 | 9   | Deploy and package                              | ⬜ Not started                            |
 
@@ -118,13 +118,17 @@ Progress tracker for the build plan in [plan.md](plan.md) (section 11). Each mil
 
 **Verified on the live site:** right video picked (not the trailer); Player (dev) clock matches Prime's on-screen time; play/pause/seek both ways; next episode; ads; sidebar layout.
 
-## 7. Extras
+## 7. Extras ✅
 
-- **Sync me:** move only this viewer to the shared position; writes nothing.
-- **Ready check:** controllers start it, everyone taps Ready, 3-2-1 countdown from server time, cancellable; stored at `rooms/{room}/ready`.
-- **Break:** pauses everyone (even in host-only mode) via `rooms/{room}/breaks/{uid}`; "I'm back" posts a message but doesn't auto-play.
-- **Auto-lower movie:** fade movie to 30% while friends speak, restore 1 s after; per-person switch, saved locally, off by default; never overwrite a volume the user changed.
-- Database rules for `ready` and `breaks`; `onDisconnect` cleanup.
+**Built**
+- **Sync me** (⟳ under the status): moves only you to the party's position and play state, lining up within 0.3 s (the automatic check allows 1 s). Writes nothing.
+- **Ready check** (✋): anyone allowed to control starts it; the party pauses where it is. Everyone taps "I'm ready" (enabled once their video has loaded; tap again to undo). When all current members are ready, a 3-2-1 countdown runs on server time and everyone plays at once. Controllers can cancel; people who leave are dropped. Driven by whoever started it, or the host if they left. Stored at `rooms/{room}/ready` (`by`, `at`, `goAt`, `uids/{uid}`).
+- **Break** (☕): pauses everyone, even in host-only mode, and posts "NAME is taking a break". Play is refused while any break is on; the host freezes the shared timeline so nothing jumps ahead. "I'm back" posts "NAME is back" and doesn't auto-play. Stored at `rooms/{room}/breaks/{uid}`.
+- **Lower movie when friends talk**: switch at the top of the sidebar while you're in the call; off by default, saved locally, never synced. The movie fades to 50% of its volume after 0.3 s of a friend speaking (short noises ignored) and back 1 s after they stop; if you change the volume meanwhile, it's left alone. Uses each adapter's `setVolume` (Netflix via its player API).
+- Rules for `ready` and `breaks` (members only, own entry only, controllers start/cancel/count down); entries removed on leave and `onDisconnect`.
+- Tests: engine (break, Sync me, countdown, ready pause), `Ducker`, and 4 new rules tests.
+
+**Tested:** deploy the rules first (`npx firebase deploy --only database`). Sync me after drifting; ready check from both profiles (countdown, cancel, leaving mid-check, host-only mode); break from a guest in host-only mode ("I'm back" doesn't play); lower-movie switch in a call with someone talking (and change the volume while lowered).
 
 ## 8. UI polish and error states
 

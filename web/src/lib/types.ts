@@ -31,6 +31,22 @@ export interface Member {
   inCall?: boolean;
 }
 
+/** rooms/{room}/ready: a ready check. Controllers start/cancel it; each member marks only themselves. */
+export interface ReadyCheck {
+  by: string;
+  at: number;
+  goAt?: number; // server ms when the countdown ends and everyone plays
+  uids?: Record<string, boolean>;
+}
+
+/** rooms/{room}/breaks/{uid}: while any exist, everyone stays paused. */
+export interface BreakEntry {
+  name: string;
+  at: number;
+}
+
+export const COUNTDOWN_MS = 3000;
+
 export interface Slot {
   roomCode: string;
   lastSeen: number;

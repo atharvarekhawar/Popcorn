@@ -154,6 +154,8 @@ export async function addMember(db: Database, roomCode: string, who: Who, extra:
   await onDisconnect(memberRef).remove(); // registered first, so we never linger as a ghost
   await set(memberRef, { name: who.name, avatar: who.avatar, joinedAt: serverTimestamp(), buffering: false, inCall: false, ...extra });
   await onDisconnect(ref(db, `rooms/${roomCode}/typing/${who.uid}`)).remove();
+  await onDisconnect(ref(db, `rooms/${roomCode}/breaks/${who.uid}`)).remove();
+  await onDisconnect(ref(db, `rooms/${roomCode}/ready/uids/${who.uid}`)).remove();
 }
 
 export async function leaveParty(db: Database, roomCode: string, who: Who, slot?: { accessCode: string; slotId: string }) {
@@ -161,6 +163,8 @@ export async function leaveParty(db: Database, roomCode: string, who: Who, slot?
   await postSystem(db, roomCode, who, `${who.name} left`).catch(() => {});
   await onDisconnect(memberRef).cancel();
   await remove(ref(db, `rooms/${roomCode}/typing/${who.uid}`)).catch(() => {});
+  await remove(ref(db, `rooms/${roomCode}/breaks/${who.uid}`)).catch(() => {});
+  await remove(ref(db, `rooms/${roomCode}/ready/uids/${who.uid}`)).catch(() => {});
   await remove(memberRef);
   // Last one out deletes the room (chat included) and frees the Daily room for the next party.
   const left = await get(ref(db, `rooms/${roomCode}/members`)).catch(() => null);
@@ -168,6 +172,39 @@ export async function leaveParty(db: Database, roomCode: string, who: Who, slot?
     await deleteRoomIfEmpty(db, roomCode);
     if (slot?.accessCode) await releaseSlot(db, slot.accessCode, slot.slotId, roomCode).catch(() => {});
   }
+}
+
+// ---- breaks and ready check (Milestone 7) ------------------------------------------------------
+
+export async function takeBreak(db: Database, roomCode: string, who: Who) {
+  await set(ref(db, `rooms/${roomCode}/breaks/${who.uid}`), { name: who.name, at: serverTimestamp() });
+  await postSystem(db, roomCode, who, `${who.name} is taking a break`).catch(() => {});
+}
+
+export async function endBreak(db: Database, roomCode: string, who: Who) {
+  await remove(ref(db, `rooms/${roomCode}/breaks/${who.uid}`));
+  await postSystem(db, roomCode, who, `${who.name} is back`).catch(() => {});
+}
+
+/** Starts a ready check (controllers only). Fails if one is already running. */
+export async function startReadyCheck(db: Database, roomCode: string, who: Who) {
+  await set(ref(db, `rooms/${roomCode}/ready`), { by: who.uid, at: serverTimestamp() });
+  await postSystem(db, roomCode, who, `${who.name} started a ready check`).catch(() => {});
+}
+
+export function setReady(db: Database, roomCode: string, uid: string, ready: boolean) {
+  const r = ref(db, `rooms/${roomCode}/ready/uids/${uid}`);
+  return ready ? set(r, true) : remove(r);
+}
+
+/** Everyone is ready: start the countdown (server time). */
+export function startCountdown(db: Database, roomCode: string, goAt: number) {
+  return set(ref(db, `rooms/${roomCode}/ready/goAt`), Math.round(goAt));
+}
+
+/** Cancel (or finish) the ready check. */
+export function clearReadyCheck(db: Database, roomCode: string) {
+  return remove(ref(db, `rooms/${roomCode}/ready`));
 }
 
 /** Deletes a whole room (meta, state, chat). The rules only allow it once nobody is in it. */

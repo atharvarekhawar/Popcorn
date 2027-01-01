@@ -3,7 +3,10 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { deleteApp, initializeApp, type FirebaseApp } from "firebase/app";
 import { connectAuthEmulator, getAuth, signInAnonymously } from "firebase/auth";
 import { connectDatabaseEmulator, get, getDatabase, goOffline, push, ref, serverTimestamp, set, update, type Database } from "firebase/database";
-import { createParty, joinParty, leaveParty, maybeTakeOverHost, writeState, type Who } from "../../web/src/lib/rooms";
+import {
+  clearReadyCheck, createParty, endBreak, joinParty, leaveParty, maybeTakeOverHost, setReady, startCountdown, startReadyCheck, takeBreak,
+  writeState, type Who,
+} from "../../web/src/lib/rooms";
 import { SLOT_CLAIM_GRACE_MS } from "../../web/src/lib/types";
 import type { Member, RoomMeta } from "../../web/src/lib/types";
 
@@ -244,5 +247,67 @@ describe("messages", () => {
     // reactions are short (a single emoji), system/text lines can be longer
     await set(push(msgs), { uid: host.who.uid, name: "host", avatar: "🍿", type: "reaction", text: "👍🏽", at: serverTimestamp() });
     await expect(set(push(msgs), { uid: host.who.uid, name: "host", avatar: "🍿", type: "reaction", text: "this is not an emoji at all", at: serverTimestamp() })).rejects.toThrow();
+  });
+});
+
+describe("breaks", () => {
+  it("members (even guests in host-only mode) take and end their own break; nobody else's", async () => {
+    const host = await user("host"), guest = await user("guest"), eve = await user("eve");
+    const r = await party(host.db, host.who);
+    if (!r.ok) throw new Error();
+    await joinParty(guest.db, r.roomCode, guest.who);
+    await update(ref(host.db, `rooms/${r.roomCode}/meta`), { controlMode: "host" });
+    await takeBreak(guest.db, r.roomCode, guest.who);
+    expect((await get(ref(host.db, `rooms/${r.roomCode}/breaks/${guest.who.uid}`))).val().name).toBe("guest");
+    // can't end someone else's break, outsiders can't take one
+    await expect(set(ref(host.db, `rooms/${r.roomCode}/breaks/${guest.who.uid}`), null)).rejects.toThrow();
+    await expect(takeBreak(eve.db, r.roomCode, eve.who)).rejects.toThrow();
+    await endBreak(guest.db, r.roomCode, guest.who);
+    expect((await get(ref(host.db, `rooms/${r.roomCode}/breaks`))).exists()).toBe(false);
+  });
+  it("leaving removes your break", async () => {
+    const host = await user("host"), guest = await user("guest");
+    const r = await party(host.db, host.who);
+    if (!r.ok) throw new Error();
+    await joinParty(guest.db, r.roomCode, guest.who);
+    await takeBreak(guest.db, r.roomCode, guest.who);
+    await leaveParty(guest.db, r.roomCode, guest.who);
+    expect((await get(ref(host.db, `rooms/${r.roomCode}/breaks`))).exists()).toBe(false);
+  });
+});
+
+describe("ready check", () => {
+  it("controllers start and cancel; each member marks only themselves", async () => {
+    const host = await user("host"), guest = await user("guest"), eve = await user("eve");
+    const r = await party(host.db, host.who);
+    if (!r.ok) throw new Error();
+    await joinParty(guest.db, r.roomCode, guest.who);
+    await startReadyCheck(guest.db, r.roomCode, guest.who); // anyone mode: a guest can start it
+    await expect(startReadyCheck(host.db, r.roomCode, host.who)).rejects.toThrow(); // already running
+    await setReady(host.db, r.roomCode, host.who.uid, true);
+    await setReady(guest.db, r.roomCode, guest.who.uid, true);
+    await expect(setReady(host.db, r.roomCode, guest.who.uid, false)).rejects.toThrow();
+    await expect(setReady(eve.db, r.roomCode, eve.who.uid, true)).rejects.toThrow();
+    await startCountdown(guest.db, r.roomCode, Date.now() + 3000);
+    await expect(startCountdown(guest.db, r.roomCode, Date.now() + 60_000)).rejects.toThrow(); // too far ahead
+    const ready = (await get(ref(host.db, `rooms/${r.roomCode}/ready`))).val();
+    expect(Object.keys(ready.uids).length).toBe(2);
+    expect(ready.by).toBe(guest.who.uid);
+    await clearReadyCheck(host.db, r.roomCode);
+    expect((await get(ref(host.db, `rooms/${r.roomCode}/ready`))).exists()).toBe(false);
+    // marking ready with no check running is refused
+    await expect(setReady(guest.db, r.roomCode, guest.who.uid, true)).rejects.toThrow();
+  });
+  it("host-only mode: guests can't start, cancel or count down", async () => {
+    const host = await user("host"), guest = await user("guest");
+    const r = await party(host.db, host.who);
+    if (!r.ok) throw new Error();
+    await joinParty(guest.db, r.roomCode, guest.who);
+    await update(ref(host.db, `rooms/${r.roomCode}/meta`), { controlMode: "host" });
+    await expect(startReadyCheck(guest.db, r.roomCode, guest.who)).rejects.toThrow();
+    await startReadyCheck(host.db, r.roomCode, host.who);
+    await setReady(guest.db, r.roomCode, guest.who.uid, true); // but can mark themselves ready
+    await expect(startCountdown(guest.db, r.roomCode, Date.now() + 3000)).rejects.toThrow();
+    await expect(clearReadyCheck(guest.db, r.roomCode)).rejects.toThrow();
   });
 });

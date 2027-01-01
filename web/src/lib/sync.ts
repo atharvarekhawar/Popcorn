@@ -8,6 +8,8 @@ export const DRIFT_THRESHOLD_S = 1;
 export const DRIFT_CHECK_MS = 5000;
 export const SEEK_DEBOUNCE_MS = 250;
 export const BUFFER_REPORT_MS = 2000;
+/** "Sync me" lines up more tightly than the automatic drift check. */
+export const SYNC_ME_THRESHOLD_S = 0.3;
 
 /** Where the shared timeline is "now". */
 export function targetPosition(s: Pick<RoomState, "playing" | "position" | "updatedAt">, serverNow: number): number {
@@ -35,6 +37,7 @@ export type SyncStatus =
   | { kind: "video-mismatch"; roomVideoId: string }
   | { kind: "ad" }
   | { kind: "waiting"; names: string[] } // someone is buffering: everyone paused
+  | { kind: "break"; names: string[]; mine: boolean } // someone is taking a break: everyone paused
   | { kind: "autoplay-blocked" }
   | { kind: "not-allowed" }; // host-only mode and we're not the host
 
@@ -59,6 +62,8 @@ export class SyncEngine {
   private canControl = true;
   private isHost = false;
   private waitingFor: string[] = [];
+  private onBreak: string[] = [];
+  private myBreak = false;
   private autoplayBlocked = false;
   private notAllowedUntil = 0;
   private seekTimer: unknown = null;
@@ -76,6 +81,7 @@ export class SyncEngine {
   /** The host's video is the party's video: when the host moves to another one, the party follows. */
   setIsHost(v: boolean) {
     this.isHost = v;
+    if (this.maybeFreeze()) return;
     this.maybeAdopt();
   }
 
@@ -87,17 +93,30 @@ export class SyncEngine {
     else this.updateStatus();
   }
 
+  /**
+   * Names of members on a break (`mine` if we are one of them). While anyone is on a break everyone
+   * stays paused, even in host-only mode; the host also freezes the shared timeline, so nothing
+   * jumps ahead or auto-plays when the break ends.
+   */
+  setBreaks(names: string[], mine: boolean) {
+    const was = this.onBreak.length > 0;
+    this.onBreak = names;
+    this.myBreak = mine;
+    if (this.maybeFreeze()) return;
+    if (was !== names.length > 0) this.apply();
+    else this.updateStatus();
+  }
+
   onRoomState(s: RoomState | null) {
     const first = this.room === null;
     this.room = s;
+    if (this.maybeFreeze()) return;
     // Our own writes are already reflected locally; applying them could undo a newer local action.
     // (Except the first state we see, e.g. after a page refresh.)
     if (s && s.byUid === this.d.uid && !first) return this.updateStatus();
     if (this.maybeAdopt()) return;
     this.apply();
   }
-
-
 
   onPlayerState(p: PlayerState) {
     const wasReady = this.isReady();
@@ -123,6 +142,10 @@ export class SyncEngine {
     if (cause === "command" || !this.isReady()) return this.updateStatus();
 
     // A real user action on the page: play / pause / seek.
+    if (event === "play" && this.onBreak.length) {
+      this.apply(); // no playing during a break: snap back to paused
+      return;
+    }
     if (!this.canControl) {
       this.notAllowedUntil = this.d.now() + 3000;
       this.apply(); // snap back to the shared state
@@ -161,6 +184,35 @@ export class SyncEngine {
     this.apply();
   }
 
+  /** "Sync me": move only this viewer to the shared position and play state. Writes nothing. */
+  syncMe() {
+    this.autoplayBlocked = false;
+    this.notAllowedUntil = 0;
+    this.apply(SYNC_ME_THRESHOLD_S);
+  }
+
+  /** Ready check started: pause the party where it is (only called for someone allowed to control). */
+  pauseForReadyCheck() {
+    const r = this.room;
+    if (!r || !r.playing) return;
+    this.write({ playing: false, position: targetPosition(r, this.d.serverNow()), videoId: r.videoId ?? this.player?.videoId ?? "" }, null);
+  }
+
+  /**
+   * The ready-check countdown hit zero: everyone plays from the shared position at once; one client
+   * (`write`) also records it, so the drift check agrees.
+   */
+  countdownPlay(write: boolean) {
+    const r = this.room, p = this.player;
+    if (!r || !p || !this.isReady()) return;
+    const position = targetPosition(r, this.d.serverNow());
+    if (Math.abs(localPosition(p, this.d.now()) - position) > SYNC_ME_THRESHOLD_S) this.d.sendCommand({ cmd: "seek", seconds: position });
+    if (write) this.write({ playing: true, position, videoId: r.videoId ?? p.videoId }, "play");
+    else this.room = { ...r, playing: true, position, updatedAt: this.d.serverNow() }; // until the write arrives
+    if (!p.playing) this.d.sendCommand({ cmd: "play" });
+    this.updateStatus();
+  }
+
   destroy() {
     if (this.seekTimer) this.d.clearTimeout(this.seekTimer);
     if (this.bufferTimer) this.d.clearTimeout(this.bufferTimer);
@@ -191,15 +243,26 @@ export class SyncEngine {
   private broadcast(action: "play" | "pause" | "seek" | "video") {
     const p = this.player;
     if (!p) return;
-    const position = localPosition(p, this.d.now());
-    const next = { playing: p.playing, position, videoId: p.videoId };
+    this.write({ playing: p.playing, position: localPosition(p, this.d.now()), videoId: p.videoId }, action);
+  }
+
+  private write(next: { playing: boolean; position: number; videoId: string }, action: "play" | "pause" | "seek" | "video" | null) {
     // Reflect it locally at once so the drift check doesn't fight the pending write.
     this.room = { ...next, updatedAt: this.d.serverNow(), byUid: this.d.uid, seq: (this.room?.seq ?? 0) + 1 };
     this.d.writeState(next).then(
-      (ok) => { if (ok) this.d.onBroadcast?.(action, position); else this.refused(); },
+      (ok) => { if (!ok) this.refused(); else if (action) this.d.onBroadcast?.(action, next.position); },
       () => this.refused(),
     );
     this.updateStatus();
+  }
+
+  /** Host, during a break, while the shared state still says "playing": freeze it. */
+  private maybeFreeze(): boolean {
+    const r = this.room;
+    if (!this.isHost || !this.onBreak.length || !r || !r.playing) return false;
+    this.write({ playing: false, position: targetPosition(r, this.d.serverNow()), videoId: r.videoId ?? this.player?.videoId ?? "" }, null);
+    this.apply();
+    return true;
   }
 
   private refused() {
@@ -235,16 +298,16 @@ export class SyncEngine {
     this.updateStatus();
   }
 
-  private apply() {
+  private apply(threshold = DRIFT_THRESHOLD_S) {
     const r = this.room, p = this.player;
     if (r && p && this.isReady() && !this.seekTimer) {
       const target = {
-        playing: r.playing && this.waitingFor.length === 0,
+        playing: r.playing && this.waitingFor.length === 0 && this.onBreak.length === 0,
         position: targetPosition(r, this.d.serverNow()),
       };
       const local = { playing: p.playing, position: localPosition(p, this.d.now()) };
       // While autoplay is blocked, don't keep retrying play (it needs a click); seeks are fine.
-      for (const c of reconcile(local, target)) {
+      for (const c of reconcile(local, target, threshold)) {
         if (c.cmd === "play" && this.autoplayBlocked) continue;
         this.d.sendCommand(c);
       }
@@ -259,6 +322,7 @@ export class SyncEngine {
     else if (!p || !p.attached || !p.videoId) s = { kind: "no-video" };
     else if (r.videoId && r.videoId !== p.videoId) s = { kind: "video-mismatch", roomVideoId: r.videoId };
     else if (p.ad) s = { kind: "ad" };
+    else if (this.onBreak.length) s = { kind: "break", names: this.onBreak, mine: this.myBreak };
     else if (this.autoplayBlocked) s = { kind: "autoplay-blocked" };
     else if (this.waitingFor.length) s = { kind: "waiting", names: this.waitingFor };
     else if (this.d.now() < this.notAllowedUntil) s = { kind: "not-allowed" };

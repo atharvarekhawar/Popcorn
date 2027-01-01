@@ -28,3 +28,22 @@ export function saveCallPrefs(p: CallPrefs) {
     /* storage blocked: settings just won't persist */
   }
 }
+
+// "Lower movie when friends talk": its own key, so the call panel saving its prefs never overwrites it.
+const LOWER_KEY = "popcorn:lower-movie";
+
+export function loadLowerMovie(): boolean {
+  try {
+    return localStorage.getItem(LOWER_KEY) === "1";
+  } catch {
+    return false;
+  }
+}
+
+export function saveLowerMovie(on: boolean) {
+  try {
+    localStorage.setItem(LOWER_KEY, on ? "1" : "0");
+  } catch {
+    /* storage blocked */
+  }
+}

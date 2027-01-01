@@ -10,6 +10,7 @@ import { DeviceMenu } from "./DeviceMenu";
 import { Tip } from "../ui";
 import { CamIcon, CamOffIcon, EyeIcon, EyeOffIcon, GearIcon, MicIcon, MicOffIcon, PhoneDownIcon, VolumeIcon } from "./Icons";
 import { RemoteAudio } from "./RemoteAudio";
+import { SpeakingReporter, useMovieDucking } from "./useMovieDucking";
 
 export interface CallMember {
   uid: string;
@@ -24,6 +25,7 @@ export default function CallPanel(props: {
   members?: CallMember[]; // party members (to show who's in the call before joining)
   onInCall?: (inCall: boolean) => void;
   autoJoin?: boolean;
+  lowerMovie?: boolean; // fade the movie while friends talk
 }) {
   const [call, setCall] = useState<DailyCall | null>(null);
   const [joining, setJoining] = useState(false);
@@ -99,12 +101,14 @@ export default function CallPanel(props: {
 
   return (
     <DailyProvider callObject={call}>
-      <InCall onLeave={leave} members={props.members} myUid={props.me.uid} onInCall={onInCall} />
+      <InCall onLeave={leave} members={props.members} myUid={props.me.uid} onInCall={onInCall} lowerMovie={!!props.lowerMovie} />
     </DailyProvider>
   );
 }
 
-function InCall({ onLeave, members, myUid, onInCall }: { onLeave: () => void; members?: CallMember[]; myUid: string; onInCall?: (v: boolean) => void }) {
+function InCall({ onLeave, members, myUid, onInCall, lowerMovie }: {
+  onLeave: () => void; members?: CallMember[]; myUid: string; onInCall?: (v: boolean) => void; lowerMovie: boolean;
+}) {
   const daily = useDaily();
   const localId = useLocalSessionId();
   const remoteIds = useParticipantIds({ filter: "remote", sort: "joined_at" });
@@ -116,6 +120,7 @@ function InCall({ onLeave, members, myUid, onInCall }: { onLeave: () => void; me
   const [menu, setMenu] = useState(false);
   const [showVolume, setShowVolume] = useState(false);
   const [audioBlocked, setAudioBlocked] = useState(false);
+  const reportSpeaking = useMovieDucking(lowerMovie);
 
   const updatePrefs = (p: Partial<CallPrefs>) =>
     setPrefs((cur) => {
@@ -186,6 +191,7 @@ function InCall({ onLeave, members, myUid, onInCall }: { onLeave: () => void; me
       {remoteIds.map((id) => (
         <RemoteAudio key={id} sessionId={id} friendsVolume={prefs.friendsVolume} perPerson={prefs.perPerson} onPlayFailed={() => setAudioBlocked(true)} />
       ))}
+      {lowerMovie && remoteIds.map((id) => <SpeakingReporter key={id} sessionId={id} onChange={reportSpeaking} />)}
 
       <div className="relative flex items-center justify-center gap-3">
         <Tip label={prefs.hideVideo ? "Show video tiles" : "Hide video tiles (you'll still hear everyone)"} align="start">

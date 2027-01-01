@@ -171,4 +171,61 @@ describe("SyncEngine", () => {
     engine.resync();
     expect(cmds).toEqual([{ cmd: "play" }]);
   });
+
+  it("a break pauses everyone; the host freezes the timeline; play is refused until it ends", async () => {
+    engine.setIsHost(true);
+    engine.onPlayerState(player({ playing: true, position: 100 }));
+    engine.onRoomState(room({ playing: true, position: 100 }));
+    cmds = [];
+    now += 5000;
+    engine.setBreaks(["guest"], false);
+    expect(writes.at(-1)).toEqual({ playing: false, position: 105, videoId: "vid1" });
+    expect(cmds).toContainEqual({ cmd: "pause" });
+    expect(statuses.at(-1)).toEqual({ kind: "break", names: ["guest"], mine: false });
+    cmds = [];
+    engine.onPlayerEvent("play", "user", player({ playing: true, position: 105 }));
+    expect(cmds).toEqual([{ cmd: "pause" }]);
+    expect(writes.length).toBe(1);
+    engine.setBreaks([], false);
+    expect(statuses.at(-1)).toEqual({ kind: "synced" });
+    expect(cmds.filter((c) => c.cmd === "play")).toEqual([]); // "I'm back" doesn't auto-play
+  });
+
+  it("a guest on a break pauses locally without writing", () => {
+    engine.onPlayerState(player({ playing: true, position: 10 }));
+    engine.onRoomState(room({ playing: true, position: 10 }));
+    cmds = [];
+    engine.setBreaks(["me"], true);
+    expect(cmds).toEqual([{ cmd: "pause" }]);
+    expect(writes).toEqual([]);
+    expect(statuses.at(-1)).toEqual({ kind: "break", names: ["me"], mine: true });
+  });
+
+  it("Sync me lines up tighter than the drift check and writes nothing", () => {
+    engine.onRoomState(room({ playing: false, position: 50 }));
+    engine.onPlayerState(player({ position: 50.6 }));
+    expect(cmds).toEqual([]); // under 1 s: the automatic check leaves it
+    engine.syncMe();
+    expect(cmds).toEqual([{ cmd: "seek", seconds: 50 }]);
+    expect(writes).toEqual([]);
+  });
+
+  it("countdown: everyone plays from the shared position; only the driver writes", () => {
+    engine.onRoomState(room({ playing: false, position: 30 }));
+    engine.onPlayerState(player({ position: 30 }));
+    cmds = [];
+    engine.countdownPlay(false);
+    expect(cmds).toEqual([{ cmd: "play" }]);
+    expect(writes).toEqual([]);
+    engine.countdownPlay(true);
+    expect(writes).toEqual([{ playing: true, position: 30, videoId: "vid1" }]);
+  });
+
+  it("starting a ready check pauses a playing party where it is", () => {
+    engine.onPlayerState(player({ playing: true, position: 20 }));
+    engine.onRoomState(room({ playing: true, position: 20 }));
+    now += 2000;
+    engine.pauseForReadyCheck();
+    expect(writes).toEqual([{ playing: false, position: 22, videoId: "vid1" }]);
+  });
 });
