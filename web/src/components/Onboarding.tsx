@@ -1,6 +1,7 @@
 // First run (and "Edit profile"): name, avatar, optional access code.
 import { useState } from "react";
 import { ACCESS_CODE_RE, AVATARS, type Profile } from "../../../shared/protocol";
+import { setDiagnostics, useDiagnostics } from "../lib/diagnostics";
 import { Button, Screen } from "./ui";
 
 export default function Onboarding({ initial, onSave, onCancel }: { initial: Profile | null; onSave: (p: Profile) => void; onCancel?: () => void }) {
@@ -8,6 +9,7 @@ export default function Onboarding({ initial, onSave, onCancel }: { initial: Pro
   const [avatar, setAvatar] = useState(initial?.avatar ?? AVATARS[0]);
   const [code, setCode] = useState(initial?.accessCode ?? "");
   const codeOk = code === "" || ACCESS_CODE_RE.test(code);
+  const diagnostics = useDiagnostics();
   const ok = name.trim().length >= 1 && name.trim().length <= 32 && codeOk;
 
   return (
@@ -43,6 +45,13 @@ export default function Onboarding({ initial, onSave, onCancel }: { initial: Pro
             className="w-full rounded-md bg-raised px-3 py-2" placeholder="Leave empty if you're joining a friend" />
           {!codeOk && <p className="text-xs text-danger">Access codes are 20+ letters, digits, - or _.</p>}
         </div>
+
+        {initial && (
+          <label className="flex cursor-pointer items-center gap-2 text-xs text-muted">
+            <input type="checkbox" checked={diagnostics} onChange={(e) => setDiagnostics(e.target.checked)} className="accent-accent" />
+            Show diagnostics tab (for troubleshooting the video player)
+          </label>
+        )}
 
         <div className="flex gap-2">
           <Button type="submit" variant="primary" className="flex-1" disabled={!ok}>Save</Button>

@@ -12,8 +12,8 @@ Progress tracker for the build plan in [plan.md](plan.md) (section 11). Each mil
 | 5   | Netflix adapter                                 | ✅ Done                                   |
 | 6   | Prime Video adapter                             | ✅ Done                                   |
 | 7   | Extras: Sync me, ready check, break, auto-lower | ✅ Done                                   |
-| 8   | UI polish and error states                      | ⬜ Not started                            |
-| 9   | Deploy and package                              | ⬜ Not started                            |
+| 8   | UI polish and error states                      | ✅ Done                                   |
+| 9   | Deploy and package                              | 🧪 Ready to deploy                        |
 
 ---
 
@@ -130,24 +130,33 @@ Progress tracker for the build plan in [plan.md](plan.md) (section 11). Each mil
 
 **Tested:** deploy the rules first (`npx firebase deploy --only database`). Sync me after drifting; ready check from both profiles (countdown, cancel, leaving mid-check, host-only mode); break from a guest in host-only mode ("I'm back" doesn't play); lower-movie switch in a call with someone talking (and change the volume while lowered).
 
-## 8. UI polish and error states
+## 8. UI polish and error states ✅
 
-- Final layout from the plan's UI spec (no dev tabs; Player (dev) removed or hidden).
-- States: loading, room full, all rooms busy, permission denied, disconnected, unsupported page.
-- Fullscreen: keep the panel beside the video, not over it.
-- Visible focus, labelled buttons, readable contrast.
+**Built**
+- **Layout beside the panel** (`layout-main.ts`, page world, all sites): while the panel is open the page is told the window is 340 px narrower (`innerWidth`, `<html>.clientWidth`), so players that size themselves from the window fit left of the panel. Existing per-site CSS stays.
+- **Fullscreen**: when the site fullscreens its player and Popcorn is on the page, the whole page goes fullscreen instead and the player is pinned to the left, beside the panel (full width when collapsed; the 🍿 tab stays reachable). The site still sees its own element as fullscreen, so its button and Esc work. The panel is never moved in the DOM any more (moving it reloaded the iframe, which dropped the party and call).
+- **Player (dev) tab hidden**: Edit profile → "Show diagnostics tab".
+- **States**: unsupported page (what to do instead), offline banner after 3 s without a connection, "page reconnecting…" with a tip, friendly join/start errors (access denied, no internet), party ended with a Back button; rooms busy / party full already covered.
+- **Smaller first load**: the Daily SDK and call UI (~330 kB) download only when you join a call.
+- Accessibility check: icon buttons labelled, visible focus ring, contrast OK.
 
-## 9. Deploy and package
+**To test:** on each site, open the panel and check the video isn't covered (normal and theatre mode on YouTube); fullscreen with the panel open, collapsed and re-opened, exit with Esc and the site's button; stay in a call while going fullscreen (it must not drop); diagnostics toggle; turn Wi-Fi off for 5 s (offline banner); open the panel on a non-video page.
 
-- `firebase deploy` for Hosting + rules; set `VITE_WEB_ORIGIN` to the hosted URL and rebuild the extension.
-- Zip `extension/dist` for friends (Load unpacked).
-- Optional: Chrome Web Store (unlisted), with icons, screenshots, privacy policy, permission justifications.
+## 9. Deploy and package 🧪
+
+**Built**
+- "Hosted" build mode: `.env.hosted` sets `VITE_WEB_ORIGIN=https://popcorn-e6097.web.app`; hosted extension builds go to `extension/dist-hosted`, so the dev build (`extension/dist`, localhost) is untouched.
+- `npm run deploy`: hosted build + `firebase deploy --only hosting,database`.
+- `npm run package`: hosted build + `popcorn-extension-<version>.zip`; refuses a localhost build or a `.pem`. Version 0.1.0.
+- README: deploy steps and friend install steps (Load unpacked).
+
+**To do:** run `npm run deploy`; in one profile replace the dev extension with `extension/dist-hosted` and test a full party against the hosted app; then share the zip. Optional: Chrome Web Store (unlisted).
 
 ---
 
 ## Open items
 
-- Sidebar overlaps part of the page: resize rules need checking on YouTube, Netflix and Prime (fullscreen in 8).
+- Sidebar overlap and fullscreen: new approach in Milestone 8, needs checking on all three sites.
 - URL change check now runs only while the sidebar is open (was always on supported pages).
 - Test the Daily call in the panel on Netflix (Milestone 0 leftover; required by Milestone 5).
 - Firebase CLI is pinned to v15 because v16 needs Java 25 (this machine has Java 21).

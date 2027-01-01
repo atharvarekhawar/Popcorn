@@ -5,12 +5,14 @@ import type { Who } from "./lib/rooms";
 import { useExtension } from "./hooks/useExtension";
 import { useAuth } from "./hooks/useAuth";
 import { useParty } from "./hooks/useParty";
+import { useConnection } from "./hooks/useConnection";
+import { useDiagnostics } from "./lib/diagnostics";
 import Onboarding from "./components/Onboarding";
 import Lobby from "./components/Lobby";
 import PartyView from "./components/PartyView";
 import PlayerDebug from "./components/PlayerDebug";
 import CallPanel from "./components/call/CallPanel";
-import { Notice, Screen, Spinner, Tip } from "./components/ui";
+import { Button, Notice, Screen, Spinner, Tip } from "./components/ui";
 
 const params = new URLSearchParams(location.search);
 const isCallWindow = params.get("mode") === "call";
@@ -25,7 +27,10 @@ export default function App() {
   const [roomCode, setRoomCode] = useState<string | null>(null);
   const [dismissedInvite, setDismissedInvite] = useState<string | null>(null);
   const [editingProfile, setEditingProfile] = useState(false);
-  const [tab, setTab] = useState<Tab>("party");
+  const [tabChoice, setTab] = useState<Tab>("party");
+  const diagnostics = useDiagnostics();
+  const tab: Tab = diagnostics ? tabChoice : "party";
+  const offline = useConnection(!!auth.user && !isCallWindow);
 
   const onJoined = useCallback((code: string) => {
     setRoomCode(code);
@@ -97,7 +102,9 @@ export default function App() {
         <span aria-hidden="true" className="text-xl">🍿</span>
         <h1 className="text-base font-semibold">Popcorn</h1>
         {isFramed && !ext.linked && !isCallWindow && ext.hello && (
-          <span className="rounded bg-danger/20 px-1.5 py-0.5 text-[11px] text-red-200" title="The page's script isn't connected; reconnecting">reconnecting…</span>
+          <Tip label="Lost contact with the video page. Reconnecting… If this stays, refresh the page." side="bottom">
+            <span role="status" className="rounded bg-danger/20 px-1.5 py-0.5 text-[11px] text-red-200">page reconnecting…</span>
+          </Tip>
         )}
         {!isCallWindow && isFramed && (
           <Tip label="Collapse the sidebar (the party keeps running)" side="bottom" align="end" className="ml-auto">
@@ -112,7 +119,13 @@ export default function App() {
         )}
       </header>
 
-      {!isCallWindow && (
+      {offline && (
+        <p role="alert" className="border-b border-white/5 bg-amber-500/15 px-3 py-1.5 text-xs text-amber-200">
+          You're offline. Reconnecting… Chat and sync will catch up when you're back.
+        </p>
+      )}
+
+      {!isCallWindow && diagnostics && (
         <nav className="flex gap-1 border-b border-white/5 px-3 pt-2" role="tablist">
           {(["party", "player"] as const).map((t) => (
             <button
@@ -130,7 +143,7 @@ export default function App() {
 
       {/* Keep all tabs mounted so switching doesn't drop a call, the party, or the event log. */}
       <div className={tab === "party" ? "flex min-h-0 flex-1 flex-col overflow-hidden" : "hidden"}>{main}</div>
-      {!isCallWindow && (
+      {!isCallWindow && diagnostics && (
         <div className={tab === "player" ? "flex min-h-0 flex-1 flex-col" : "hidden"}>
           <PlayerDebug />
         </div>
@@ -142,7 +155,12 @@ export default function App() {
 function PartyScreen(props: { roomCode: string; who: Who; accessCode: string; pageUrl: string; collapsed: boolean; onLeft: () => void }) {
   const party = useParty(props.roomCode, props.who, props.accessCode, props.pageUrl, props.onLeft);
   if (party.ended) {
-    return <Screen><Notice tone="error">This party has ended.</Notice></Screen>;
+    return (
+      <Screen>
+        <Notice tone="error">This party has ended. Everyone left, or the host closed it.</Notice>
+        <Button variant="primary" onClick={props.onLeft}>Back</Button>
+      </Screen>
+    );
   }
   if (!party.meta) return <Spinner label="Loading party…" />;
   return <PartyView party={party} roomCode={props.roomCode} who={props.who} collapsed={props.collapsed} />;

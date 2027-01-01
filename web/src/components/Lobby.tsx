@@ -16,6 +16,18 @@ const ERRORS: Record<string, string> = {
   full: "This party is full (4 people max).",
 };
 
+/** Plain-language version of a database/network error. */
+function friendly(e: unknown, doing: "join" | "start"): string {
+  const msg = String((e as Error)?.message ?? e);
+  if (isPermissionDenied(e)) {
+    return doing === "join"
+      ? "You don't have access to this party. The link may be from a party that ended: ask for a new invite."
+      : "The party server refused. Check the access code in your profile, or ask the person who set up Popcorn.";
+  }
+  if (/network|offline|disconnect|timeout/i.test(msg)) return "Can't reach the party server. Check your internet connection and try again.";
+  return `Couldn't ${doing === "join" ? "join" : "start"} the party: ${msg}`;
+}
+
 export default function Lobby(props: {
   who: Who;
   profile: Profile;
@@ -59,7 +71,7 @@ export default function Lobby(props: {
       else setError(ERRORS[r.error]);
     } catch (e) {
       console.error("[popcorn] join failed", e);
-      setError(`Couldn't join: ${String((e as Error)?.message ?? e)}`);
+      setError(friendly(e, "join"));
     } finally {
       setBusy(null);
     }
@@ -96,13 +108,28 @@ export default function Lobby(props: {
         setError(r.parties.length > 1 ? "Every party room is in use:" : "Your party room is in use:");
       } else setError(ERRORS[r.error]);
     } catch (e) {
-      setError(`Couldn't start the party: ${String((e as Error)?.message ?? e)}`);
+      console.error("[popcorn] create failed", e);
+      setError(friendly(e, "start"));
     } finally {
       setBusy(null);
     }
   };
 
   if (busy === "join") return <Spinner label="Joining party…" />;
+
+  if (service === "unknown" && !invite) {
+    return (
+      <Screen>
+        <div className="space-y-2 rounded-lg bg-raised p-4 text-center">
+          <div className="text-3xl" aria-hidden="true">📺</div>
+          <p className="font-medium">Popcorn doesn't work on this page</p>
+          <p className="text-xs text-muted">
+            Open a video on YouTube, Netflix or Prime Video, then click the 🍿 Popcorn button in the toolbar and choose "Start party".
+          </p>
+        </div>
+      </Screen>
+    );
+  }
 
   return (
     <Screen>

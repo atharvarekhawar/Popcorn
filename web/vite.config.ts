@@ -6,5 +6,6 @@ export default defineConfig({
   plugins: [react(), tailwindcss()],
   envDir: "..", // single .env.local at the repo root
   server: { port: 5173, strictPort: true },
-  build: { outDir: "dist", target: "chrome116" },
+  // The main chunk is React + Firebase (~520 kB, needed at once); the Daily SDK and emoji picker load on demand.
+  build: { outDir: "dist", target: "chrome116", chunkSizeWarningLimit: 600 },
 });

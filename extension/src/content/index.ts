@@ -234,8 +234,7 @@ chrome.runtime.onMessage.addListener((msg: unknown, _sender, sendResponse) => {
   }
 });
 
-// Keep the panel visible in fullscreen.
-document.addEventListener("fullscreenchange", () => sidebar?.attach());
+// Fullscreen: layout-main.ts (page world) makes the whole page fullscreen so the panel stays put.
 
 // Single-page apps: watch for URL changes.
 function checkUrl() {

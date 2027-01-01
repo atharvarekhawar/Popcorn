@@ -3,7 +3,7 @@
   "name": "Popcorn",
   "short_name": "Popcorn",
   "description": "Private watch parties with friends: synced playback, chat and video call.",
-  "version": "0.0.1",
+  "version": "0.1.0",
   "minimum_chrome_version": "116",
   "icons": {
     "16": "icons/icon16.png",
@@ -47,6 +47,21 @@
         "content.js"
       ],
       "run_at": "document_start",
+      "all_frames": false
+    },
+    {
+      "matches": [
+        "*://*.youtube.com/*",
+        "*://*.netflix.com/*",
+        "*://*.primevideo.com/*",
+        "*://*.amazon.com/*",
+        "*://*.amazon.in/*"
+      ],
+      "js": [
+        "layout-main.js"
+      ],
+      "run_at": "document_start",
+      "world": "MAIN",
       "all_frames": false
     },
     {

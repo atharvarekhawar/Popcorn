@@ -12,6 +12,29 @@ const SITE_CSS: Record<ServiceId, string> = {
   youtube: `
     html.popcorn-open #masthead-container, html.popcorn-open ytd-app #masthead-container,
     html.popcorn-open tp-yt-app-drawer, html.popcorn-open ytd-miniplayer { right: ${PANEL_WIDTH}px !important; }
+
+    /* Fullscreen: YouTube fullscreens the whole page itself and sizes the app, player, video and
+       control bar to the screen (some with inline styles); squeeze them left of the panel. */
+    html.popcorn-open[data-popcorn-fs-active] ytd-app,
+    html.popcorn-open[data-popcorn-fs-active] ytd-watch-flexy #full-bleed-container,
+    html.popcorn-open[data-popcorn-fs-active] ytd-watch-flexy #player-full-bleed-container,
+    html.popcorn-open[data-popcorn-fs-active] ytd-watch-flexy #player-container,
+    html.popcorn-open[data-popcorn-fs-active] #movie_player {
+      width: calc(100vw - ${PANEL_WIDTH}px) !important; max-width: calc(100vw - ${PANEL_WIDTH}px) !important;
+      min-width: 0 !important; left: 0 !important; right: auto !important;
+    }
+    /* The video's wrapper has no height of its own: give both an explicit box filling the player,
+       otherwise "100% tall" is 0 px and the picture disappears. */
+    html.popcorn-open[data-popcorn-fs-active] #movie_player .html5-video-container,
+    html.popcorn-open[data-popcorn-fs-active] #movie_player video.html5-main-video {
+      position: absolute !important; top: 0 !important; left: 0 !important; right: auto !important; bottom: auto !important;
+      width: 100% !important; height: 100% !important; max-width: none !important; max-height: none !important;
+    }
+    html.popcorn-open[data-popcorn-fs-active] #movie_player video.html5-main-video { object-fit: contain !important; }
+    html.popcorn-open[data-popcorn-fs-active] #movie_player .ytp-chrome-bottom {
+      width: calc(100% - 24px) !important; left: 12px !important;
+    }
+    html.popcorn-open[data-popcorn-fs-active] #movie_player .ytp-chrome-top { width: calc(100% - 24px) !important; }
   `,
   netflix: `
     html.popcorn-open .watch-video, html.popcorn-open .watch-video--player-view,
@@ -26,6 +49,15 @@ const SITE_CSS: Record<ServiceId, string> = {
 
 const BASE_CSS = `
   html.popcorn-open { width: calc(100% - ${PANEL_WIDTH}px) !important; min-width: 0 !important; overflow-x: hidden !important; }
+  /* Fullscreen with the panel: the whole page is fullscreen (layout-main.ts) and the player the site
+     asked for is pinned to the left, beside the panel. */
+  html[data-popcorn-fs-active] { overflow: hidden !important; }
+  [data-popcorn-fs] {
+    position: fixed !important; top: 0 !important; left: 0 !important; right: auto !important; bottom: auto !important;
+    width: 100vw !important; height: 100vh !important; max-width: none !important; max-height: none !important;
+    margin: 0 !important; transform: none !important; z-index: 2147483646 !important; background: #000 !important;
+  }
+  html.popcorn-open [data-popcorn-fs] { width: calc(100vw - ${PANEL_WIDTH}px) !important; }
 `;
 
 export class Sidebar {
@@ -86,15 +118,11 @@ export class Sidebar {
     this.host = host;
     this.frame = frame;
     this.tab = tab;
-    this.attach();
+    // Always a child of <html>, never moved: moving an iframe reloads it (dropping the party and call).
+    // Fullscreen is handled by making the whole page fullscreen (layout-main.ts).
+    document.documentElement.appendChild(host);
+    document.documentElement.classList.add("popcorn-mounted");
     this.setCollapsed(false);
-  }
-
-  // Keep the panel inside the fullscreen element, if any (otherwise it disappears in fullscreen).
-  attach() {
-    if (!this.host) return;
-    const parent = (document.fullscreenElement as HTMLElement | null) ?? document.documentElement;
-    if (this.host.parentElement !== parent) parent.appendChild(this.host);
   }
 
   setBadge(count: number) {
@@ -118,7 +146,7 @@ export class Sidebar {
   unmount() {
     this.host?.remove();
     document.getElementById(STYLE_ID)?.remove();
-    document.documentElement.classList.remove("popcorn-open");
+    document.documentElement.classList.remove("popcorn-open", "popcorn-mounted");
     window.dispatchEvent(new Event("resize"));
     this.host = this.frame = this.tab = null;
   }

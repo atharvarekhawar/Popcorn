@@ -1,5 +1,5 @@
 // Builds each extension entry as a self-contained IIFE (content scripts can't be ES modules),
-// then copies manifest + HTML. Reads VITE_WEB_ORIGIN from the repo-root .env.local.
+// then copies manifest + HTML. Reads VITE_WEB_ORIGIN from the repo-root .env.local (or .env.hosted with --mode hosted).
 import { build, loadEnv } from "vite";
 import { copyFileSync, mkdirSync, rmSync, readFileSync, writeFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
@@ -7,9 +7,12 @@ import { dirname, join } from "node:path";
 
 const extDir = join(dirname(fileURLToPath(import.meta.url)), "..");
 const root = join(extDir, "..");
-const dist = join(extDir, "dist");
 const watch = process.argv.includes("--watch");
-const mode = watch ? "development" : "production";
+// --mode hosted reads .env.hosted (the deployed web app's origin) on top of .env/.env.local.
+const modeArg = process.argv.indexOf("--mode");
+const mode = modeArg > 0 ? process.argv[modeArg + 1] : watch ? "development" : "production";
+// Hosted builds go to their own folder, so the dev build loaded in Chrome (dist) keeps working.
+const dist = join(extDir, mode === "hosted" ? "dist-hosted" : "dist");
 
 const env = loadEnv(mode, root, "VITE_");
 const webOrigin = (env.VITE_WEB_ORIGIN || "http://localhost:5173").replace(/\/$/, "");
@@ -23,6 +26,7 @@ const entries = {
   background: "src/background.ts",
   content: "src/content/index.ts",
   "netflix-main": "src/content/netflix-main.ts",
+  "layout-main": "src/content/layout-main.ts",
   relay: "src/sidebar/relay.ts",
   popup: "src/popup/popup.ts",
 };
